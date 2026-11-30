@@ -3616,3 +3616,18 @@ body {
   background: transparent;
   box-shadow: none;
 }
+
+/* ---------------------------------------------------------------- phones: keep the page at 1:1 */
+/* nothing (e.g. a theme scene Safari fails to clip) may widen the page and let it zoom out */
+html,
+body {
+  overflow-x: clip;
+}
+/* iPhones zoom in when a field under 16px gets focus, and stay zoomed */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
