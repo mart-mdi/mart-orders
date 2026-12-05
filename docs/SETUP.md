@@ -1,7 +1,7 @@
 # Setup (one time, MART)
 
 MART's own copy (2026-12): GitHub `mart-mdi`, its own Supabase project and Google Cloud project.
-Wherever this says `PROJECT-REF`, use MART's Supabase project ref (the part before `.supabase.co`).
+MART's Supabase project ref is `slrsqiobujkfuxsomncn` (used below as `PROJECT-REF`).
 
 These steps need account access, so the code does not do them. Do them in this order.
 
