@@ -17,8 +17,7 @@ npx supabase db push
 
 or paste each file in `supabase/migrations/` into **SQL Editor** in filename order and run it.
 
-`20261119120500_first_main_admin.sql` makes MART's first super admin (set the email there before
-running it). Everyone else is
+`20261119120500_first_main_admin.sql` makes `mart@mdi.ac.in` the first super admin. Everyone else is
 added from the **Team & roles** tab in the app (super admin and admins only). Only `@mdi.ac.in`
 emails can be added, except **backup super admins**: a super admin can add a personal Google
 email with the Super admin role. Those rows are hidden from everyone but super admins. To sign in,
