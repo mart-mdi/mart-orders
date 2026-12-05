@@ -93,7 +93,7 @@ site; the service-role key never in the repo.
 - An Ops user cannot delete or change roles (checked against the database, not only the UI).
 
 ## Accounts (set up 2026-11-19)
-- GitHub: private repo https://github.com/oliverjoelg/mart-orders
+- GitHub: https://github.com/mart-mdi/mart-orders (MART's copy since 2026-12; originally built by Oliver at oliverjoelg/mart-orders)
 - Supabase: org **MART MDI** (Free), project **mart-orders**, region South Asia (Mumbai) ap-south-1,
   "Enable RLS on new tables automatically" on. Project URL and publishable key are in `.env.example`.
 - Still to do: Google sign-in provider in Supabase Auth (needs a Google Cloud OAuth client),

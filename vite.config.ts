@@ -2,7 +2,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// GitHub Pages serves the site at https://oliverjoelg.github.io/mart-orders/
+// GitHub Pages serves the site at https://mart-mdi.github.io/mart-orders/
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? '/mart-orders/' : '/',
   plugins: [react()],

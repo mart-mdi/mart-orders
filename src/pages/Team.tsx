@@ -415,7 +415,7 @@ function Permissions() {
 
 // ---------------------------------------------------------------------------- order-form admins
 
-const FORM_SITE = 'https://oliverjoelg.github.io/mart-order-form/#/admin'
+const FORM_SITE = 'https://mart-mdi.github.io/mart-order-form/#/admin'
 
 /** Super admin only: the 1-2 people who run the student order form (open/close it, QR, photos).
  *  They don't need to be on the MART team; the database allows at most 2. */

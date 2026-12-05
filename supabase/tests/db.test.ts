@@ -91,6 +91,7 @@ async function fails(p: Promise<unknown>): Promise<string> {
 let itemId: string
 let productId: string
 let campaignId: string
+let emptyAfterMigrations = false
 
 beforeAll(async () => {
   db = new PGlite()
@@ -98,9 +99,29 @@ beforeAll(async () => {
   for (const f of readdirSync(MIGRATIONS).filter((x) => x.endsWith('.sql')).sort()) {
     await db.exec(readFileSync(join(MIGRATIONS, f), 'utf8'))
   }
-  // the migrations seed Oliver as the first main admin; these tests use their own users
-  const seeded = await db.query<{ role: string }>(`select role from public.members where email = 'pgdm26oliver_j@mdi.ac.in'`)
-  expect(seeded.rows[0]?.role).toBe('main_admin')
+  // the migrations seed exactly one first main admin (MART's); these tests use their own users
+  const seeded = await db.query<{ email: string; role: string }>(`select email, role from public.members`)
+  expect(seeded.rows).toHaveLength(1)
+  expect(seeded.rows[0].role).toBe('main_admin')
+  expect(seeded.rows[0].email).toMatch(/@mdi\.ac\.in$/)
+  const firstAdmin = seeded.rows[0].email
+  // MART's database starts with no sales rounds or products
+  emptyAfterMigrations = (await db.query<{ n: number }>(`select count(*)::int as n from public.products`)).rows[0].n === 0 &&
+    (await db.query<{ n: number }>(`select count(*)::int as n from public.campaigns`)).rows[0].n === 0
+  // test fixture: the old 2026 polo round (was a seed migration)
+  await db.exec(`
+    insert into public.campaigns (name) values ('Batch Tees 2026');
+    insert into public.products (campaign_id, name, colour, price_inr, sizes, form_keywords, sort_order)
+    select c.id, p.name, p.colour, p.price, p.sizes, p.keywords, p.sort_order
+      from public.campaigns c
+     cross join (values
+       ('Classic MDI Navy Blue', 'Navy Blue', 699, array['XXS','XS','S','M','L','XL','XXL','XXXL'], array['navy','blue'], 1),
+       ('Classic MDI Baby Pink', 'Baby Pink', 699, array['XXS','XS','S','M','L','XL','XXL','XXXL'], array['pink'], 2),
+       ('Premium UCB Black', 'Black', 1049, array['XS','S','M','L','XL','XXL','XXXL'], array['black'], 3),
+       ('Premium UCB White', 'White', 1049, array['XS','S','M','L','XL','XXL','XXXL'], array['white'], 4)
+     ) as p(name, colour, price, sizes, keywords, sort_order)
+     where c.name = 'Batch Tees 2026';
+  `)
   // seed members as the SQL editor would (superuser, no JWT)
   for (const u of Object.values(USERS)) {
     if (u.role) {
@@ -111,7 +132,7 @@ beforeAll(async () => {
       ])
     }
   }
-  await db.query(`delete from public.members where email = 'pgdm26oliver_j@mdi.ac.in'`)
+  await db.query(`delete from public.members where email = $1`, [firstAdmin])
   const p = await db.query<{ id: string; campaign_id: string }>(
     `select id, campaign_id from public.products where name = 'Classic MDI Navy Blue'`,
   )
@@ -144,9 +165,8 @@ afterAll(async () => {
 })
 
 describe('migrations', () => {
-  it('seed the 2026 campaign with four products', async () => {
-    const r = await db.query<{ n: number }>(`select count(*)::int as n from public.products`)
-    expect(r.rows[0].n).toBe(4)
+  it('start with no sales rounds or products (MART adds them in the app)', () => {
+    expect(emptyAfterMigrations).toBe(true)
   })
 })
 
