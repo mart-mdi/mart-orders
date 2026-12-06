@@ -50,6 +50,9 @@ it('security, storage and order-form migrations roll back in reverse order and r
   const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
   const trig = async () => (await db.query<{ n: number }>(`select count(*)::int n from pg_trigger where tgname like 'form\_%\_audit'`)).rows[0].n
   expect(await def('public.submit_order(uuid,jsonb,jsonb,jsonb)')).toContain('submit_order:txn:')
+  // undo the QR rotation first (it adds the form_settings audit trigger)
+  expect(await trig()).toBe(6)
+  await db.exec(readFileSync(join(rb, '20261206120000_form_qr_rotation.down.sql'), 'utf8'))
   expect(await trig()).toBe(5)
   // undo the security-review migration: back to exactly what 20261123120100 defined
   await db.exec(readFileSync(join(rb, '20261124120000_order_form_security.down.sql'), 'utf8'))
@@ -66,5 +69,28 @@ it('security, storage and order-form migrations roll back in reverse order and r
   await db.exec(readFileSync(join(mig, '20261124120000_order_form_security.sql'), 'utf8'))
   expect(await count()).toEqual({ buckets: 2, policies: 6 })
   expect(await trig()).toBe(5)
+  await db.exec(readFileSync(join(mig, '20261206120000_form_qr_rotation.sql'), 'utf8'))
+  expect(await trig()).toBe(6)
+  await db.close()
+}, 60000)
+
+it('QR rotation rolls back to one live QR and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  for (const f of readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  await db.exec(`insert into public.form_payment_qrs (payee_name, image_path) values ('A', 'a.png'), ('B', 'b.png'), ('C', 'c.png')`)
+  const active = async () => (await db.query<{ n: number }>(`select count(*)::int n from public.form_payment_qrs where active`)).rows[0].n
+  expect(await active()).toBe(3)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261206120000_form_qr_rotation.down.sql'), 'utf8'))
+  expect(await active()).toBe(1)
+  const left = await db.query(`select 1 from information_schema.tables where table_schema = 'public' and table_name = 'form_settings'`)
+  expect(left.rows).toEqual([])
+  const fn = await db.query(`select proname from pg_proc where proname in ('form_admin_remove_qr', 'form_admin_set_qr_live', 'form_admin_set_qr_random', 'form_qrs_for_me')`)
+  expect(fn.rows).toEqual([])
+  await db.exec(readFileSync(join(mig, '20261206120000_form_qr_rotation.sql'), 'utf8'))
+  expect(await active()).toBe(3)
   await db.close()
 }, 60000)

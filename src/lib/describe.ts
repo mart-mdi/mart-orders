@@ -113,9 +113,13 @@ export function describeEntry(e: AuditEntry, ctx: DescribeCtx): { text: string; 
       const who = str(n.payee_name ?? o.payee_name)
       if (e.action === 'INSERT') return { text: `added a payment QR for ${who}${n.upi_id ? ` (${str(n.upi_id)})` : ''}`, tone: 'amber' }
       if (e.action === 'DELETE') return { text: `removed ${who}'s payment QR`, tone: 'amber' }
+      if (changed.includes('removed_at') && n.removed_at) return { text: `removed ${who}'s payment QR`, tone: 'amber' }
       if (changed.includes('active')) return { text: n.active ? `made ${who}'s payment QR live` : `took ${who}'s payment QR down`, tone: 'amber' }
       return { text: `edited ${who}'s payment QR (${changed.join(', ')})`, tone: 'amber' }
     }
+    case 'form_settings':
+      if (changed.includes('qr_random')) return { text: n.qr_random ? 'turned on shuffling payment QRs' : 'turned off shuffling payment QRs (QRs made live by hand)', tone: 'amber' }
+      return { text: 'changed order form settings', tone: '' }
     case 'form_admins':
       return { text: `${e.action === 'DELETE' ? 'removed' : 'added'} form admin ${str(n.email ?? o.email)}`, tone: 'amber' }
     case 'form_rounds':

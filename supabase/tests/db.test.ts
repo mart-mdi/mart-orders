@@ -1190,3 +1190,96 @@ describe('order form security review fixes', () => {
     await as('main', `update public.campaigns set locked = false where id = $1`, [campaignId])
   })
 })
+
+// ---------------------------------------------------------------------------
+// Payment QRs (20261206120000): up to 2 on the form, shuffled per student between orders, removable.
+describe('payment QR rotation', () => {
+  type Q = { id: string }
+  const formQrs = async (w: Who) =>
+    (await as<{ get_order_form: { qrs: Q[]; qr: Q | null } }>(w, `select public.get_order_form()`)).rows[0].get_order_form
+  const addQr = async (name: string) =>
+    (await as<{ id: string }>('formadmin', `insert into public.form_payment_qrs (payee_name, image_path) values ($1, $2) returning id`, [name, `qr/${name}.png`])).rows[0].id
+  const live = async () =>
+    (await db.query<{ id: string }>(`select id from public.form_payment_qrs where active order by id`)).rows.map((r) => r.id)
+  let ids: string[] = []
+
+  beforeAll(async () => {
+    // start clean: earlier tests left QRs behind
+    await db.query(`update public.form_payment_qrs set removed_at = now(), pinned = false where removed_at is null`)
+    for (const n of ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7']) ids.push(await addQr(n))
+  })
+
+  it('randomise is on by default: every QR is live and a student sees 2 of them', async () => {
+    const s = await as<{ form_admin_state: { qr_random: boolean; qrs: Q[] } }>('formadmin', `select public.form_admin_state()`)
+    expect(s.rows[0].form_admin_state.qr_random).toBe(true)
+    expect(s.rows[0].form_admin_state.qrs).toHaveLength(7)
+    expect(await live()).toEqual([...ids].sort())
+    const f = await formQrs('student')
+    expect(f.qrs).toHaveLength(2)
+    expect(new Set(f.qrs.map((q) => q.id)).size).toBe(2)
+    expect(f.qr!.id).toBe(f.qrs[0].id) // the older form's single QR
+  })
+
+  it('the pair stays the same on a reload, differs between students, and changes after an order', async () => {
+    const pair = async (w: Who) => (await formQrs(w)).qrs.map((q) => q.id).join()
+    const first = await pair('student')
+    expect(await pair('student')).toBe(first)
+    // across many "orders" the pair keeps changing and every QR gets used
+    const seen = new Set<string>()
+    const pairs = new Set<string>()
+    for (let i = 0; i < 12; i++) {
+      await db.query(
+        `insert into public.form_orders (campaign_id, buyer_id, user_id, email, submitted_at, item_count, total_inr)
+         select $1, b.id, $2, 'student@mdi.ac.in', now(), 1, 0 from public.buyers b limit 1`, [campaignId, USERS.student.sub])
+      const p = await pair('student')
+      pairs.add(p)
+      p.split(',').forEach((id) => seen.add(id))
+    }
+    expect(pairs.size).toBeGreaterThan(5)
+    expect(seen.size).toBeGreaterThanOrEqual(6)
+    await db.query(`delete from public.form_orders where user_id = $1 and qr_id is null and payment_id is null and total_inr = 0`, [USERS.student.sub])
+  })
+
+  it('a removed QR is never shown, leaves the admin list, and still takes payments for 2 hours', async () => {
+    const gone = ids[0]
+    await as('formadmin', `select public.form_admin_remove_qr($1)`, [gone])
+    const s = await as<{ form_admin_state: { qrs: Q[] } }>('formadmin', `select public.form_admin_state()`)
+    expect(s.rows[0].form_admin_state.qrs.map((q) => q.id)).not.toContain(gone)
+    for (let i = 0; i < 6; i++) expect((await formQrs('student')).qrs.map((q) => q.id)).not.toContain(gone)
+    const r = await db.query<{ active: boolean; recent: boolean }>(
+      `select active, deactivated_at > now() - interval '2 hours' as recent from public.form_payment_qrs where id = $1`, [gone])
+    expect(r.rows[0]).toEqual({ active: false, recent: true })
+    expect(await fails(as('formadmin', `select public.form_admin_remove_qr($1)`, [gone]))).toMatch(/Unknown QR/)
+  })
+
+  it('randomise off: only QRs made live by hand show, at most 2', async () => {
+    await as('formadmin', `select public.form_admin_set_qr_random(false)`)
+    expect(await live()).toEqual([])
+    expect((await formQrs('student')).qrs).toEqual([])
+    await as('formadmin', `select public.form_admin_set_qr_live($1, true)`, [ids[1]])
+    await as('formadmin', `select public.form_admin_set_qr_live($1, true)`, [ids[2]])
+    expect(await fails(as('formadmin', `select public.form_admin_set_qr_live($1, true)`, [ids[3]]))).toMatch(/At most 2/)
+    expect((await formQrs('student')).qrs.map((q) => q.id).sort()).toEqual([ids[1], ids[2]].sort())
+    await as('formadmin', `select public.form_admin_set_qr_live($1, false)`, [ids[1]])
+    expect((await formQrs('student')).qrs.map((q) => q.id)).toEqual([ids[2]])
+    // the older form's one-live-QR action still works
+    await as('formadmin', `select public.form_admin_set_active_qr($1)`, [ids[4]])
+    expect(await live()).toEqual([ids[4]])
+    // a new QR added now waits to be made live
+    const fresh = await addQr('Q8')
+    expect(await live()).not.toContain(fresh)
+    // on again: everything not removed is back in the pool
+    await as('formadmin', `select public.form_admin_set_qr_random(true)`)
+    expect(await live()).toContain(fresh)
+    expect(await live()).not.toContain(ids[0])
+  })
+
+  it('only form admins change QR settings; students never read the QR table', async () => {
+    expect(await fails(as('student', `select public.form_admin_set_qr_random(false)`))).toMatch(/Only form admins/)
+    expect(await fails(as('admin', `select public.form_admin_remove_qr($1)`, [ids[1]]))).toMatch(/Only form admins/)
+    expect(await fails(as('student', `select public.form_admin_set_qr_live($1, true)`, [ids[1]]))).toMatch(/Only form admins/)
+    expect(await fails(as('formadmin', `update public.form_settings set qr_random = false`))).toMatch(/permission denied/)
+    const n = await as<{ n: number }>('student', `select count(*)::int n from public.form_payment_qrs`)
+    expect(n.rows[0].n).toBe(0)
+  })
+})
