@@ -18,7 +18,8 @@ export default function Products() {
   const { api, member } = useAuth()
   const toast = useToast()
   const [editing, setEditing] = useState<Partial<Product> | null>(null)
-  const [newRound, setNewRound] = useState<string | null>(null)
+  /** the New / Rename sales round form; id set = renaming */
+  const [roundForm, setRoundForm] = useState<{ id?: string; name: string; is_active: boolean } | null>(null)
   const admin = can(member?.role, 'editProducts')
   const superAdmin = isSuperRole(member?.role)
 
@@ -42,7 +43,7 @@ export default function Products() {
         actions={
           admin && (
             <>
-              <button className="btn" onClick={() => setNewRound('')}>New sales round</button>
+              <button className="btn" onClick={() => setRoundForm({ name: '', is_active: true })}>New sales round</button>
               {campaign && (
                 <button className="btn btn-primary" onClick={() => setEditing({ campaign_id: campaign.id, sizes: [], form_keywords: [] })}>
                   <Plus size={15} /> Add product
@@ -115,6 +116,11 @@ export default function Products() {
                   {c.is_active ? 'Close' : 'Reopen'}
                 </button>
               )}
+              {superAdmin && !c.locked && (
+                <button className="btn btn-sm btn-ghost" onClick={() => setRoundForm({ id: c.id, name: c.name, is_active: c.is_active })}>
+                  Rename
+                </button>
+              )}
               {superAdmin && (
                 <button
                   className={`btn btn-sm${c.locked ? ' btn-outline-accent' : ''}`}
@@ -150,29 +156,35 @@ Only super admins will see it, and nobody can change anything in it until you un
           }
         />
       )}
-      {newRound !== null && (
+      {roundForm && (
         <Modal
-          title="New sales round"
-          onClose={() => setNewRound(null)}
+          title={roundForm.id ? 'Rename sales round' : 'New sales round'}
+          onClose={() => setRoundForm(null)}
           footer={
             <>
-              <button className="btn" onClick={() => setNewRound(null)}>Cancel</button>
+              <button className="btn" onClick={() => setRoundForm(null)}>Cancel</button>
               <button
                 className="btn btn-primary"
-                disabled={!newRound.trim()}
+                disabled={!roundForm.name.trim()}
                 onClick={async () => {
-                  if (await save(() => api.saveCampaign({ name: newRound.trim(), is_active: true }), 'Sales round created')) setNewRound(null)
+                  const ok = await save(
+                    () => api.saveCampaign({ ...roundForm, name: roundForm.name.trim() }),
+                    roundForm.id ? 'Sales round renamed' : 'Sales round created',
+                  )
+                  if (ok) setRoundForm(null)
                 }}
               >
-                Create
+                {roundForm.id ? 'Save' : 'Create'}
               </button>
             </>
           }
         >
           <div className="field">
             <label htmlFor="round">Name</label>
-            <input id="round" className="input" autoFocus placeholder="e.g. Reopening round 2026" value={newRound} onChange={(e) => setNewRound(e.target.value)} />
-            <span className="hint">Then add its products. Each round keeps its own items and stock.</span>
+            <input id="round" className="input" autoFocus placeholder="e.g. Reopening round 2026" value={roundForm.name} onChange={(e) => setRoundForm({ ...roundForm, name: e.target.value })} />
+            <span className="hint">
+              {roundForm.id ? 'Its items, students, payments and stock stay as they are.' : 'Then add its products. Each round keeps its own items and stock.'}
+            </span>
           </div>
         </Modal>
       )}
