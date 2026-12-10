@@ -116,6 +116,8 @@ export interface Api {
   importOrders(args: ImportArgs): Promise<{ items_created: number; payments_added: number }>
   /** One round's payments (empty for roles without the Payments page). */
   loadPayments(campaignId: string): Promise<Payment[]>
+  /** The order form's batch list for a round (null if the round has no form). */
+  loadRoundBatches(campaignId: string): Promise<string[] | null>
   updatePayment(id: string, patch: PaymentPatch): Promise<Payment>
   addPayment(p: { campaign_id: string; buyer_id: string; paid_to: string | null; amount_paid: number | null; txn_id: string | null; note: string | null; status: PaymentStatus }): Promise<Payment>
   /** super admin only */

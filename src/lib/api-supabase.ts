@@ -182,6 +182,12 @@ export function createSupabaseApi(): Api {
       return fetchAll<Payment>('payments', undefined, 'id', { eq: [['campaign_id', campaignId]] })
     },
 
+    async loadRoundBatches(campaignId) {
+      const { data, error } = await sb.from('form_rounds').select('print_batches').eq('campaign_id', campaignId).maybeSingle()
+      if (error) throw error
+      return (data?.print_batches as string[] | undefined) ?? null
+    },
+
     async updatePayment(id, patch) {
       return check(await sb.from('payments').update(patch).eq('id', id).select().single()) as Payment
     },

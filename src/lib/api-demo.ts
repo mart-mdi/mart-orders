@@ -146,13 +146,15 @@ function build(): { db: Snapshot & { payments: Payment[] }; log: AuditEntry[] } 
         product_id: product.id,
         size: product.id === 'p-pink' && r() < 0.1 ? 'XXS' : pick(sizeWeights),
         print_name: r() < 0.3 ? null : r() < 0.12 ? pick(INDIC_NAMES) : r() < 0.5 ? first.toUpperCase() : first,
-        batch,
+        // a few special cases in the pink box (custom size: just below): an alum's batch, no batch
+        batch: product.id === 'p-pink' && n % 13 === 0 ? "PG'15" : product.id === 'p-pink' && n % 9 === 0 ? 'No batch' : batch,
         status,
         status_changed_at: new Date(t0 + 40 * 86400_000 + n * 3_600_000).toISOString(),
         source_timestamp: ts,
         source_slot: s,
         created_at: ts,
       }
+      if (product.id === 'p-pink' && n % 11 === 0) item.size = 'Chest 40 in'
       items.push(item)
       if (status === 'handed_over') {
         const other = r() < 0.2
@@ -450,6 +452,9 @@ export function createDemoApi(): Api {
       return { items_created: a.items.length, payments_added: added }
     },
 
+    async loadRoundBatches() {
+      return ["PG'24", "PG'25", "PG'26"]
+    },
     async loadPayments(campaignId) {
       await delay(80)
       if (!can(role, 'pagePayments')) return []
