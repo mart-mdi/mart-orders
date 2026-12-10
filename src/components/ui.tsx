@@ -38,6 +38,11 @@ const SWATCH: Record<string, string> = {
   pink: 'var(--pink)',
   black: 'var(--black)',
   white: 'var(--white)',
+  // hoodie colours
+  sage: '#7d8576',
+  plum: '#7d4162',
+  brown: '#5a3d2b',
+  cream: '#e9e1cf',
 }
 
 export function swatchColour(colour: string): string {
@@ -68,7 +73,7 @@ export function PageHead({
   actions,
   hideTitleOnMobile,
 }: {
-  title: string
+  title: ReactNode
   sub?: ReactNode
   actions?: ReactNode
   hideTitleOnMobile?: boolean

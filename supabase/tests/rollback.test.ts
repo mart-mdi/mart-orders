@@ -68,3 +68,26 @@ it('security, storage and order-form migrations roll back in reverse order and r
   expect(await trig()).toBe(5)
   await db.close()
 }, 60000)
+
+it('batch options (No batch, an alum batch) roll back to the previous submit_order and re-apply', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const def = async () => (await db.query<{ d: string }>(`select pg_get_functiondef('public.submit_order(uuid,jsonb,jsonb,jsonb)'::regprocedure) d`)).rows[0].d
+  const helper = async () => (await db.query<{ n: number }>(`select count(*)::int n from pg_proc where proname = 'form_print_batch'`)).rows[0].n
+  // the submit_order just before this migration
+  for (const f of all.filter((f) => f < '20261210120000_form_batch_options.sql')) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await def()
+  await db.exec(readFileSync(join(mig, '20261210120000_form_batch_options.sql'), 'utf8'))
+  expect(await def()).toContain('form_print_batch')
+  expect(await helper()).toBe(1)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261210120000_form_batch_options.down.sql'), 'utf8'))
+  expect(await def()).toBe(before)
+  expect(await helper()).toBe(0)
+  await db.exec(readFileSync(join(mig, '20261210120000_form_batch_options.sql'), 'utf8'))
+  expect(await def()).toContain('form_print_batch')
+  await db.close()
+}, 60000)

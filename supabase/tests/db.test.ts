@@ -874,7 +874,9 @@ describe('order form', () => {
       expect(await fails(submit('student', [item({ product_id: pinkId, size: 'Chest 38' })]))).toMatch(/pick a size/) // no custom sizes for pink
       expect(await fails(submit('student', [item({ print_name: 'ASHA123' })]))).toMatch(/name on the back/)
       expect(await fails(submit('student', [item({ print_name: 'ABCDEFGHIJKLM' })]))).toMatch(/name on the back/) // 13 > 12
-      expect(await fails(submit('student', [item({ print_batch: "PG'99" })]))).toMatch(/batch to print/)
+      expect(await fails(submit('student', [item({ print_batch: 'Batch 26' })]))).toMatch(/batch to print/)
+      expect(await fails(submit('student', [item({ print_batch: "PG'2015" })]))).toMatch(/batch to print/)
+      expect(await fails(submit('student', [item({ print_batch: '' })]))).toMatch(/batch to print/)
       expect(await fails(submit('student', [item()], {}, { ...details, phone: '12345' }))).toMatch(/10-digit/)
       expect(await fails(submit('student', [item()], {}, { ...details, section: 'Z' }))).toMatch(/section/)
       expect(await fails(submit('student', [item()], { txn_id: '' }))).toMatch(/transaction ID/)
@@ -920,6 +922,23 @@ describe('order form', () => {
     })
     it('the same transaction ID cannot be used twice', async () => {
       expect(await fails(submit('student', [item()]))).toMatch(/already used/)
+    })
+    it("No batch and an alum's own batch (PG' and two digits) are saved as the vendor should print them", async () => {
+      const shot = `${USERS.student.sub}/pay-batch.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      await submit('student', [item({ print_batch: 'no batch' }), item({ print_batch: " pg'15 " })], { txn_id: 'BATCHTXN0001', screenshot_path: shot })
+      const r = await db.query<{ batch: string }>(
+        `select i.batch from public.order_items i join public.form_orders o on o.id = i.form_order_id
+           join public.payments p on p.id = o.payment_id where p.txn_id = 'BATCHTXN0001' order by i.source_slot`)
+      expect(r.rows.map((x) => x.batch)).toEqual(['No batch', "PG'15"])
+      // take this order out again: later tests count the student's orders
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id = 'BATCHTXN0001';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
     })
     it('a closed round takes no orders', async () => {
       await as('formadmin', `select public.form_admin_set_open($1, false)`, [campaignId])

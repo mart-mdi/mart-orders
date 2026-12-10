@@ -1,5 +1,5 @@
-import { ArrowLeft, Camera, Check, PackageOpen, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ArrowLeft, Camera, Check, PackageOpen, Search, Sparkles } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ScanReceive from '../components/ScanReceive'
 import { useToast } from '../components/Toast'
@@ -9,6 +9,7 @@ import { useAuth } from '../lib/auth'
 import { plural } from '../lib/format'
 import { compareSizes } from '../lib/import/normalize'
 import { can } from '../lib/permissions'
+import { SPECIAL_LABEL, specialReasons } from '../lib/special'
 import { useData } from '../lib/store'
 import type { ItemView, Product } from '../lib/types'
 
@@ -27,14 +28,35 @@ export default function Receive() {
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
+  const [special, setSpecial] = useState(false)
+  const [roundBatches, setRoundBatches] = useState<string[] | null>(null)
 
   const waiting = useMemo(() => items.filter((i) => i.status === 'ordered' || i.status === 'sent_to_vendor'), [items])
   const product = products.find((p) => p.id === productId) ?? null
+
+  // the order form's batches for this round, to tell an alum's own batch (PG'15) from the usual ones
+  useEffect(() => {
+    if (!product) return
+    let live = true
+    api.loadRoundBatches(product.campaign_id).then((b) => live && setRoundBatches(b), () => live && setRoundBatches(null))
+    return () => {
+      live = false
+    }
+  }, [api, product?.campaign_id])
+
+  // items to look at one by one: custom size, no name, no batch, an alum's own batch
+  const reasonsOf = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof specialReasons>>()
+    for (const i of waiting) if (i.product_id === productId) m.set(i.id, specialReasons(i, roundBatches))
+    return m
+  }, [waiting, productId, roundBatches])
+  const specialCount = useMemo(() => [...reasonsOf.values()].filter((r) => r.length).length, [reasonsOf])
 
   const bySize = useMemo(() => {
     const term = q.trim().toLowerCase()
     const list = waiting
       .filter((i) => i.product_id === productId)
+      .filter((i) => !special || (reasonsOf.get(i.id)?.length ?? 0) > 0)
       .filter(
         (i) =>
           !term ||
@@ -47,7 +69,7 @@ export default function Receive() {
       groups.set(i.size, [...(groups.get(i.size) ?? []), i])
     }
     return [...groups.entries()]
-  }, [waiting, productId, q])
+  }, [waiting, productId, q, special, reasonsOf])
 
   if (!can(member?.role, 'setStatus')) {
     return (
@@ -61,6 +83,7 @@ export default function Receive() {
     setProductId(p.id)
     setTicked(new Set())
     setQ('')
+    setSpecial(false)
     setDone(null)
     window.scrollTo({ top: 0 })
   }
@@ -132,7 +155,12 @@ export default function Receive() {
         <ArrowLeft size={16} /> Choose another colour
       </button>
       <PageHead
-        title={`Receive ${product.name}`}
+        title={
+          <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+            <span className="swatch" aria-hidden style={{ width: 26, height: 26, borderRadius: 7, flex: 'none', background: swatchColour(product.colour) }} />
+            <span>Receive {product.name}</span>
+          </span>
+        }
         sub="Tick every item that is in the box. Use the size buttons if a whole size came, or scan the names with the camera."
       />
 
@@ -158,7 +186,7 @@ export default function Receive() {
         </div>
       )}
 
-      {total === 0 && !q ? (
+      {total === 0 && !q && !special ? (
         <div className="card">
           <Empty icon={<Check size={20} />} title={`All ${product.colour} items have arrived`}>
             Nothing left with the vendor for this colour.
@@ -171,6 +199,15 @@ export default function Receive() {
               <Search size={15} className="sm" />
               <input className="input input-sm-icon" placeholder="Find a back name or roll no." value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
+            <button
+              className={`btn${special ? ' btn-outline-accent' : ''}`}
+              aria-pressed={special}
+              disabled={!special && specialCount === 0}
+              title="Custom sizes, no name, no batch or an alum's own batch: check these one by one"
+              onClick={() => setSpecial(!special)}
+            >
+              <Sparkles size={14} /> {special ? 'Show all' : `Special cases (${specialCount})`}
+            </button>
             <button className="btn" onClick={() => toggle(allIds, !allOn)} disabled={!allIds.length}>
               {allOn ? 'Untick all' : `Everything came (${allIds.length})`}
             </button>
@@ -202,13 +239,20 @@ export default function Receive() {
                         <span className="mono">{i.buyer.roll_no}</span> · {i.buyer.name}
                         {i.batch && <> · {i.batch}</>}
                       </div>
+                      {(reasonsOf.get(i.id)?.length ?? 0) > 0 && (
+                        <div className="row" style={{ gap: 4, marginTop: 4 }}>
+                          {reasonsOf.get(i.id)!.map((r) => (
+                            <span key={r} className="badge badge-amber">{r === 'custom_size' ? `${SPECIAL_LABEL[r]}: ${i.size}` : r === 'own_batch' ? `${SPECIAL_LABEL[r]}: ${i.batch}` : SPECIAL_LABEL[r]}</span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </label>
                 ))}
               </div>
             )
           })}
-          {total === 0 && <span className="hint">No item matches “{q}”.</span>}
+          {total === 0 && <span className="hint">{q ? <>No item matches “{q}”{special ? ' among the special cases' : ''}.</> : 'No special cases left in this colour.'}</span>}
         </div>
       )}
 
