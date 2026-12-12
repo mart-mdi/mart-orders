@@ -418,7 +418,7 @@ function Permissions() {
 const FORM_SITE = 'https://mart-mdi.github.io/mart-order-form/#/admin'
 
 /** Super admin only: the 1-2 people who run the student order form (open/close it, QR, photos).
- *  They don't need to be on the MART team; the database allows at most 2. */
+ *  They don't need to be on the MART team; the database allows at most 5. */
 function FormAdmins() {
   const { api } = useAuth()
   const toast = useToast()
@@ -438,7 +438,7 @@ function FormAdmins() {
 
   const clean = email.trim().toLowerCase()
   const valid = /^[^@\s]+@mdi\.ac\.in$/.test(clean)
-  const full = (list?.length ?? 0) >= 2
+  const full = (list?.length ?? 0) >= 5
 
   return (
     <div className="stack">
@@ -447,7 +447,7 @@ function FormAdmins() {
         <div className="hint">
           They run the student order form: open or close a round, choose which products show, add photos and descriptions,
           and put up the live payment QR. They can't change prices, sizes or anything else in MART Orders, and they don't need
-          to be on the team. At most 2. They sign in on the form with their @mdi.ac.in Google account and open its Admin tab.
+          to be on the team. At most 5. They sign in on the form with their @mdi.ac.in Google account and open its Admin tab.
         </div>
         <a className="hint row" style={{ gap: 4 }} href={FORM_SITE} target="_blank" rel="noreferrer">
           <ExternalLink size={12} /> Open the form's Admin page
@@ -518,7 +518,7 @@ function FormAdmins() {
             onChange={(e) => setEmail(e.target.value)}
           />
           <span className="hint">
-            {full ? 'There are already 2. Remove one first.' : clean && !valid ? 'Use their @mdi.ac.in email.' : ' '}
+            {full ? 'There are already 5. Remove one first.' : clean && !valid ? 'Use their @mdi.ac.in email.' : ' '}
           </span>
         </div>
         <div>
