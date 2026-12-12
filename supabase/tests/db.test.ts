@@ -1291,6 +1291,13 @@ describe('QR rotation', () => {
     expect(await fails(asClaims({ sub: '00000000-0000-0000-0000-000000000099', email: 'x@gmail.com', role: 'authenticated' }, `select public.form_other_qrs()`))).toMatch(/Sign in/)
   })
 
+  it('every UPDATE has a WHERE (Supabase refuses one without)', async () => {
+    for (const f of ['form_qr_rotate()', 'form_admin_set_qr_rotation(uuid[])']) {
+      const d = await db.query<{ d: string }>(`select pg_get_functiondef('public.${f}'::regprocedure) d`)
+      for (const u of d.rows[0].d.match(/update [^;]+;/g) ?? []) expect(u, f).toMatch(/\bwhere\b/)
+    }
+  })
+
   it('an empty rotation stops rotating', async () => {
     await as('formadmin', `select public.form_admin_set_qr_rotation($1)`, [[]])
     await as('formadmin', `select public.form_admin_set_active_qr($1)`, [before])
