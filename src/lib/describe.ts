@@ -114,6 +114,8 @@ export function describeEntry(e: AuditEntry, ctx: DescribeCtx): { text: string; 
       if (e.action === 'INSERT') return { text: `added a payment QR for ${who}${n.upi_id ? ` (${str(n.upi_id)})` : ''}`, tone: 'amber' }
       if (e.action === 'DELETE') return { text: `removed ${who}'s payment QR`, tone: 'amber' }
       if (changed.includes('active')) return { text: n.active ? `made ${who}'s payment QR live` : `took ${who}'s payment QR down`, tone: 'amber' }
+      if (changed.includes('rotation_pos'))
+        return { text: n.rotation_pos == null ? `took ${who}'s payment QR out of the rotation` : `put ${who}'s payment QR #${str(n.rotation_pos)} in the rotation`, tone: 'amber' }
       return { text: `edited ${who}'s payment QR (${changed.join(', ')})`, tone: 'amber' }
     }
     case 'form_admins':

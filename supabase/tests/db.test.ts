@@ -1221,3 +1221,81 @@ describe('order form security review fixes', () => {
     await as('main', `update public.campaigns set locked = false where id = $1`, [campaignId])
   })
 })
+
+// ---------------------------------------------------------------------------
+// QR rotation (migration 20261213120000_qr_rotation.sql)
+describe('QR rotation', () => {
+  let ids: string[]
+  let before: string
+  const live = () => db.query<{ id: string }>(`select id from public.form_payment_qrs where active`).then((r) => r.rows[0]?.id)
+  const round = () => db.query<{ round: number }>(`select round from public.form_qr_rotation`).then((r) => r.rows[0].round)
+  // n orders paid to the live QR (inserted directly: the rotation runs on any new form order)
+  const orders = async (n: number) => {
+    const b = await db.query<{ id: string }>(`select id from public.buyers limit 1`)
+    for (let i = 0; i < n; i++) {
+      await db.query(
+        `insert into public.form_orders (campaign_id, buyer_id, user_id, email, submitted_at, item_count, total_inr, qr_id)
+         select $1, $2, gen_random_uuid(), 'r@mdi.ac.in', now(), 1, 1, id from public.form_payment_qrs where active`,
+        [campaignId, b.rows[0].id])
+    }
+  }
+
+  beforeAll(async () => {
+    before = await live()
+    ids = []
+    for (const n of ['R1', 'R2', 'R3']) {
+      const q = await as<{ id: string }>('formadmin', `insert into public.form_payment_qrs (payee_name, image_path) values ($1, 'qr/r.png') returning id`, [n])
+      ids.push(q.rows[0].id)
+    }
+  })
+
+  it('only form admins set the rotation and see where it stands', async () => {
+    expect(await fails(as('student', `select public.form_admin_set_qr_rotation($1)`, [ids]))).toMatch(/Only form admins/)
+    expect(await fails(as('admin', `select public.form_admin_qr_rotation()`))).toMatch(/Only form admins/)
+    expect(await fails(as('student', `select * from public.form_qr_rotation`))).toMatch(/permission denied/)
+    expect(await fails(as('formadmin', `select public.form_admin_set_qr_rotation($1)`, [[ids[0], ids[0]]]))).toMatch(/repeated/)
+  })
+
+  it('10 orders each in round 1, then 5 each from round 2, wrapping round', async () => {
+    await as('formadmin', `select public.form_admin_set_qr_rotation($1)`, [ids])
+    expect(await live()).toBe(ids[0])
+    await orders(9)
+    expect(await live()).toBe(ids[0])
+    const st = await as<{ form_admin_qr_rotation: { round: number; cap: number; used: number } }>('formadmin', `select public.form_admin_qr_rotation()`)
+    expect(st.rows[0].form_admin_qr_rotation).toEqual({ round: 1, cap: 10, used: 9 })
+    await orders(1)
+    expect(await live()).toBe(ids[1])
+    await orders(10)
+    expect(await live()).toBe(ids[2])
+    await orders(10)
+    expect(await live()).toBe(ids[0])
+    expect(await round()).toBe(2)
+    await orders(4)
+    expect(await live()).toBe(ids[0])
+    await orders(1)
+    expect(await live()).toBe(ids[1])
+    await orders(10)   // 5 on R2, 5 on R3: round 3 starts on R1, still 5 each
+    expect(await live()).toBe(ids[0])
+    expect(await round()).toBe(3)
+  })
+
+  it('a student can switch to another QR in the rotation, next ones first, and pay to it', async () => {
+    await as('formadmin', `select public.form_admin_set_qr_rotation($1)`, [ids])   // R1 still live: round 3 carries on
+    expect(await live()).toBe(ids[0])
+    expect(await round()).toBe(3)
+    await orders(5)   // R2 live
+    const o = await as<{ form_other_qrs: { id: string; payee_name: string }[] }>('student', `select public.form_other_qrs()`)
+    expect(o.rows[0].form_other_qrs.map((q) => q.payee_name)).toEqual(['R3', 'R1'])
+    const def = await db.query<{ d: string }>(`select pg_get_functiondef('public.submit_order(uuid,jsonb,jsonb,jsonb)'::regprocedure) d`)
+    expect(def.rows[0].d).toContain('or q.rotation_pos is not null')
+    expect(await fails(asClaims({ sub: '00000000-0000-0000-0000-000000000099', email: 'x@gmail.com', role: 'authenticated' }, `select public.form_other_qrs()`))).toMatch(/Sign in/)
+  })
+
+  it('an empty rotation stops rotating', async () => {
+    await as('formadmin', `select public.form_admin_set_qr_rotation($1)`, [[]])
+    await as('formadmin', `select public.form_admin_set_active_qr($1)`, [before])
+    await orders(12)
+    expect(await live()).toBe(before)
+    for (const id of ids) await as('formadmin', `delete from public.form_payment_qrs where id = $1`, [id])
+  })
+})
