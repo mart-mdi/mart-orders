@@ -91,3 +91,34 @@ it('batch options (No batch, an alum batch) roll back to the previous submit_ord
   expect(await def()).toContain('form_print_batch')
   await db.close()
 }, 60000)
+
+it('QR turn-taking rolls back to one live QR and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  for (const f of readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const def = async () => (await db.query<{ d: string }>(`select pg_get_functiondef('public.get_order_form()'::regprocedure) d`)).rows[0].d
+  const after = await def()
+  expect(after).toContain('form_qr_now')
+  // two live QRs, one only a link: the link-only one goes, one stays live
+  await db.exec(`insert into public.form_payment_qrs (payee_name, image_path, active, sort_order) values ('Img', 'qr/a.png', true, 1);
+                 insert into public.form_payment_qrs (payee_name, upi_uri, active, sort_order) values ('Link', 'upi://pay?pa=x@ybl', true, 2);`)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261213120000_form_qr_cycle.down.sql'), 'utf8'))
+  expect(await def()).not.toContain('form_qr_now')
+  const left = await db.query(`select payee_name, active from public.form_payment_qrs`)
+  expect(left.rows).toEqual([{ payee_name: 'Img', active: true }])
+  const gone = await db.query(`select proname from pg_proc where proname in ('form_qr_now', 'form_qr_slot', 'get_payment_qrs', 'form_admin_set_qr_live', 'form_qr_cycle_reset')`)
+  expect(gone.rows).toEqual([])
+  expect(await fails(db.exec(`insert into public.form_payment_qrs (payee_name, image_path, active) values ('Two', 'qr/b.png', true)`))).toMatch(/duplicate key/)
+  // and it applies again
+  await db.exec(readFileSync(join(mig, '20261213120000_form_qr_cycle.sql'), 'utf8'))
+  expect(await def()).toBe(after)
+  await db.close()
+}, 60000)
+
+async function fails(p: Promise<unknown>): Promise<string> {
+  try { await p } catch (e) { return (e as Error).message }
+  throw new Error('expected it to fail')
+}

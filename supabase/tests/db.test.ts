@@ -1221,3 +1221,78 @@ describe('order form security review fixes', () => {
     await as('main', `update public.campaigns set locked = false where id = $1`, [campaignId])
   })
 })
+
+// ---------------------------------------------------------------------------
+// Payment QRs take turns (20261213120000): every QR can be live; the form shows one at a time,
+// 10 orders each the first time round, then 5 each; "try another QR" walks the live ones in order.
+describe('payment QRs take turns', () => {
+  type Now = { qrs: { id: string; upi_uri: string | null }[]; index: number | null; qr: { id: string } | null; orders_since_start: number; per_turn: number }
+  const now = async (who: Who = 'student') => (await as<{ get_payment_qrs: Now }>(who, `select public.get_payment_qrs()`)).rows[0].get_payment_qrs
+  const link = (pa: string, pn: string) => `upi://pay?pa=${pa}&pn=${encodeURIComponent(pn)}`
+  let ids: string[] = []
+
+  it('whose turn: 10 orders per QR the first time round, then 5 each, round and round', async () => {
+    const slot = async (done: number, n: number) => (await db.query<{ s: number | null }>(`select public.form_qr_slot($1, $2) s`, [done, n])).rows[0].s
+    const want: [number, number, number | null][] = [
+      [0, 3, 0], [9, 3, 0], [10, 3, 1], [19, 3, 1], [20, 3, 2], [29, 3, 2],   // first round: 10 each
+      [30, 3, 0], [34, 3, 0], [35, 3, 1], [40, 3, 2], [45, 3, 0], [59, 3, 2], // then 5 each
+      [0, 1, 0], [25, 1, 0], [5, 0, null],
+    ]
+    for (const [done, n, s] of want) expect(await slot(done, n), `${done} orders, ${n} QRs`).toBe(s)
+  })
+
+  it('a form admin replaces the QRs with link-only ones, all live, in a set order', async () => {
+    await as('formadmin', `update public.form_payment_qrs set active = false where active`)
+    for (const [i, [pa, pn]] of [['a@okaxis', 'A One'], ['b@oksbi', 'B Two'], ['c@ybl', 'C Three']].entries()) {
+      const q = await as<{ id: string }>('formadmin',
+        `insert into public.form_payment_qrs (payee_name, upi_id, upi_uri, sort_order) values ($1, $2, $3, $4) returning id`,
+        [pn, pa, link(pa, pn), 3 - i])   // added in reverse order on purpose
+      ids.push(q.rows[0].id)
+      await as('formadmin', `select public.form_admin_set_qr_live($1, true)`, [q.rows[0].id])
+    }
+    ids = ids.reverse()   // sort_order 1, 2, 3
+    const n = await now()
+    expect(n.qrs.map((q) => q.id)).toEqual(ids)
+    expect(n.qrs[0].upi_uri).toBe(link('c@ybl', 'C Three'))
+    expect(n.index).toBe(0)
+    expect(n.qr!.id).toBe(ids[0])
+    expect(n.orders_since_start).toBe(0)
+    // get_order_form gives the same, and the student can pay to any live QR
+    const f = (await as<{ get_order_form: { qr: { id: string }; qrs: { id: string }[]; qr_index: number } }>('student', `select public.get_order_form()`)).rows[0].get_order_form
+    expect(f.qr.id).toBe(ids[0])
+    expect(f.qrs.map((q) => q.id)).toEqual(ids)
+    expect(f.qr_index).toBe(0)
+  })
+
+  it('a QR needs an image or a UPI link, and the link must be a UPI payment link', async () => {
+    expect(await fails(as('formadmin', `insert into public.form_payment_qrs (payee_name) values ('Nothing')`))).toMatch(/form_qrs_image_or_link/)
+    expect(await fails(as('formadmin', `insert into public.form_payment_qrs (payee_name, upi_uri) values ('Bad', 'https://evil.example')`))).toMatch(/check constraint/)
+  })
+
+  it('counts every order since the live set last changed, and moves on', async () => {
+    const total = (await db.query<{ n: number }>(`select count(*)::int n from public.form_orders`)).rows[0].n
+    expect(total).toBeGreaterThan(0)
+    // as if counting had started before every order so far
+    await db.query(`update public.form_qr_cycle set started_at = '2000-01-01'`)
+    const n = await now()
+    expect(n.orders_since_start).toBe(total)
+    const s = (await db.query<{ s: number }>(`select public.form_qr_slot($1, 3) s`, [total])).rows[0].s
+    expect(n.index).toBe(s)
+    expect(n.qr!.id).toBe(ids[s])
+    expect(n.per_turn).toBe(total < 30 ? 10 : 5)
+    // taking a QR down starts the count again, from the first live one
+    await as('formadmin', `select public.form_admin_set_qr_live($1, false)`, [ids[0]])
+    const after = await now()
+    expect(after.orders_since_start).toBe(0)
+    expect(after.qrs.map((q) => q.id)).toEqual(ids.slice(1))
+    expect(after.qr!.id).toBe(ids[1])
+  })
+
+  it('only form admins turn QRs on and off; nobody signed out reads them', async () => {
+    expect(await fails(as('student', `select public.form_admin_set_qr_live($1, true)`, [ids[0]]))).toMatch(/Only form admins/)
+    expect(await fails(as('admin', `select public.form_admin_set_qr_live($1, true)`, [ids[0]]))).toMatch(/Only form admins/)
+    expect(await fails(as('formadmin', `select public.form_admin_set_qr_live('00000000-0000-0000-0000-0000000000ff', true)`))).toMatch(/Unknown QR/)
+    expect(await fails(db.transaction(async (tx) => { await tx.exec('set local role anon'); await tx.query(`select public.get_payment_qrs()`) }))).toMatch(/permission denied/)
+    expect(await fails(as('student', `select * from public.form_qr_cycle`))).toMatch(/permission denied/)
+  })
+})
