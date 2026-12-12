@@ -175,6 +175,17 @@ describe('sign-in gate', () => {
     const msg = await fails(db.query(`insert into auth.users (email) values ('random@gmail.com')`))
     expect(msg).toMatch(/Only @mdi.ac.in Google accounts/) // a Google sign-up (the stub's default)
   })
+  it('lets a form guest (non-MDI, added in the SQL editor) sign up and order as a student, nothing more', async () => {
+    const guest = { sub: '00000000-0000-0000-0000-000000000020', email: 'Tester@Gmail.com', role: 'authenticated', app_metadata: { provider: 'google', providers: ['google'] } }
+    expect(await fails(db.query(`insert into auth.users (email) values ('tester@gmail.com')`))).toMatch(/Only @mdi.ac.in/)
+    await db.query(`insert into public.form_guests (email, note) values ('tester@gmail.com', 'payment testing')`)
+    await db.query(`insert into auth.users (id, email) values ($1, $2)`, [guest.sub, guest.email])
+    const r = await asClaims<{ e: string | null; member: boolean }>(guest, `select public.student_email() as e, public.my_role() is not null as member`)
+    expect(r.rows[0]).toEqual({ e: 'tester@gmail.com', member: false })
+    // the list itself is SQL-editor only
+    expect(await fails(asClaims(guest, `select * from public.form_guests`))).toMatch(/permission denied/)
+    expect(await fails(asClaims(guest, `insert into public.form_guests (email) values ('x@gmail.com')`))).toMatch(/permission denied/)
+  })
   it('lets any @mdi.ac.in account sign up (students, for the order form) without making them members', async () => {
     await db.query(`insert into auth.users (email) values ('Fresh.Student@mdi.ac.in')`)
     const r = await db.query<{ n: number }>(`select count(*)::int as n from public.members where email = 'fresh.student@mdi.ac.in'`)
