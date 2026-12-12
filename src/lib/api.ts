@@ -137,7 +137,7 @@ export interface Api {
   saveMember(m: { id?: string; email: string; display_name: string; nickname: string | null; role: Role; active: boolean }): Promise<void>
   /** super admin only */
   deleteMember(id: string): Promise<void>
-  /** Order-form admins (the separate mart-order-form site). Super admin only; at most 2. */
+  /** Order-form admins (the separate mart-order-form site). Super admin only; at most 5. */
   listFormAdmins(): Promise<{ email: string; created_at: string }[]>
   addFormAdmin(email: string): Promise<void>
   removeFormAdmin(email: string): Promise<void>

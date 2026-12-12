@@ -607,7 +607,7 @@ export function createDemoApi(): Api {
       const e = email.trim().toLowerCase()
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw new Error('That email looks wrong')
       if (formAdmins.some((f) => f.email === e)) throw new Error('Already a form admin')
-      if (formAdmins.length >= 2) throw new Error('The order form has at most 2 form admins. Remove one first.')
+      if (formAdmins.length >= 5) throw new Error('The order form has at most 5 form admins. Remove one first.')
       formAdmins.push({ email: e, created_at: new Date().toISOString() })
       record('INSERT', 'form_admins', e, null, null, { email: e })
     },

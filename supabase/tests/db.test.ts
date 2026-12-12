@@ -788,12 +788,13 @@ describe('order form', () => {
   })
 
   describe('form admins', () => {
-    it('only a MART super admin can add form admins, and at most 2', async () => {
+    it('only a MART super admin can add form admins, and at most 5', async () => {
       expect(await fails(as('admin', `insert into public.form_admins (email) values ('x@mdi.ac.in')`))).toMatch(/row-level security/)
       expect(await fails(as('formadmin', `insert into public.form_admins (email) values ('x@mdi.ac.in')`))).toMatch(/row-level security/)
-      await as('main', `insert into public.form_admins (email) values ('second@mdi.ac.in')`)
-      expect(await fails(as('main', `insert into public.form_admins (email) values ('third@mdi.ac.in')`))).toMatch(/at most 2/)
-      await as('main', `delete from public.form_admins where email = 'second@mdi.ac.in'`)
+      const extra = ['a2', 'a3', 'a4', 'a5'].map((n) => `${n}@mdi.ac.in`)
+      for (const e of extra) await as('main', `insert into public.form_admins (email) values ($1)`, [e])
+      expect(await fails(as('main', `insert into public.form_admins (email) values ('sixth@mdi.ac.in')`))).toMatch(/at most 5/)
+      await as('main', `delete from public.form_admins where email = any($1)`, [extra])
     })
     it('a form admin opens the round, sets products and a live QR', async () => {
       await as('formadmin', `select public.form_admin_set_open($1, true)`, [campaignId])
