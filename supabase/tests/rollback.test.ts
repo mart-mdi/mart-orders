@@ -183,7 +183,7 @@ it('the item limit for listed emails rolls back to the previous functions and re
   const mig = join(ROOT, 'supabase/migrations')
   const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
   const FILE = '20261214130000_form_discount_max_items.sql'
-  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)', 'public.form_admin_discounts(uuid)']
+  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)', 'public.form_admin_discounts(uuid)', 'public.form_price(integer,integer)']
   const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
   const setFn = async () => (await db.query<{ a: string }>(`select pg_get_function_identity_arguments(p.oid) a from pg_proc p where proname = 'form_admin_set_discounts'`)).rows.map((r) => r.a)
   const col = async () => (await db.query<{ n: number }>(`select count(*)::int n from information_schema.columns where table_name = 'form_rounds' and column_name = 'discount_max_items'`)).rows[0].n

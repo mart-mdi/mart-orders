@@ -314,3 +314,12 @@ revoke all on function public.form_admin_set_discounts(uuid, integer, text[]) fr
 grant execute on function public.form_admin_set_discounts(uuid, integer, text[]) to authenticated;
 
 alter table public.form_rounds drop column if exists discount_max_items;
+
+-- the price after a discount: rounded up to the next 10 rupees; no discount = the price itself
+create or replace function public.form_price(p_price integer, p_pct integer)
+returns integer
+language sql immutable set search_path = ''
+as $$
+  select case when coalesce(p_pct, 0) <= 0 then p_price
+              else (ceil(p_price * (100 - p_pct) / 1000.0) * 10)::integer end
+$$;

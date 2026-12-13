@@ -1049,11 +1049,11 @@ describe('order form', () => {
     const setList = (who: Who, pct: number, emails: string[], max = 2) =>
       as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[], $4) n`, [campaignId, pct, emails, max])
 
-    it('the price is the full price less the percentage, rounded up to the next 10 rupees', async () => {
+    it('the price is the full price less the percentage, rounded up to the next 20 rupees', async () => {
       const r = await db.query<{ a: number; b: number; c: number; d: number; e: number; f: number }>(
         `select public.form_price(1199, 10) a, public.form_price(1299, 10) b, public.form_price(699, 10) c,
                 public.form_price(1049, 10) d, public.form_price(1199, 0) e, public.form_price(0, 10) f`)
-      expect(r.rows[0]).toEqual({ a: 1080, b: 1170, c: 630, d: 950, e: 1199, f: 0 })
+      expect(r.rows[0]).toEqual({ a: 1080, b: 1180, c: 640, d: 960, e: 1199, f: 0 })
     })
     it('only form admins see and change the list; it is tidied and checked', async () => {
       for (const w of ['student', 'admin'] as const) {
@@ -1075,7 +1075,7 @@ describe('order form', () => {
     it('a listed student sees the lower prices; everyone else sees the full price', async () => {
       const s = await form('student')
       expect(s.round.discount_pct).toBe(10)
-      expect(s.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[630, 699], [630, 699]])
+      expect(s.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[640, 699], [640, 699]])
       const o = await form('student2')
       expect(o.round.discount_pct).toBe(0)
       expect(o.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[699, 699], [699, 699]])
@@ -1096,14 +1096,14 @@ describe('order form', () => {
       const shot = `${USERS.student.sub}/pay-disc.jpg`
       await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
       const r = await submit('student', [item(), item({ product_id: pinkId })], { txn_id: 'DISCTXN00001', screenshot_path: shot })
-      expect(r.rows[0].submit_order.total_inr).toBe(630 + 630)
+      expect(r.rows[0].submit_order.total_inr).toBe(640 + 640)
       const pay = await db.query<{ amount_paid: number; total_inr: number }>(
         `select p.amount_paid, o.total_inr from public.payments p join public.form_orders o on o.payment_id = p.id where p.txn_id = 'DISCTXN00001'`)
-      expect(pay.rows[0]).toEqual({ amount_paid: 1260, total_inr: 1260 })
+      expect(pay.rows[0]).toEqual({ amount_paid: 1280, total_inr: 1280 })
       const items = await db.query<{ price_inr: number }>(
         `select i.price_inr from public.order_items i join public.form_orders o on o.id = i.form_order_id
            join public.payments p on p.id = o.payment_id where p.txn_id = 'DISCTXN00001'`)
-      expect(items.rows.map((x) => x.price_inr)).toEqual([630, 630])
+      expect(items.rows.map((x) => x.price_inr)).toEqual([640, 640])
       // the change to the list is in the activity log
       const log = await db.query<{ n: number }>(`select count(*)::int n from public.audit_log where table_name = 'form_discounts' and actor_email = 'formadmin@mdi.ac.in'`)
       expect(log.rows[0].n).toBe(2)

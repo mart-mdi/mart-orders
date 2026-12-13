@@ -1,7 +1,18 @@
+-- Member prices round up to the next 20 rupees (1199 -> 1080, 1299 -> 1180).
 -- Listed emails (MART members) may order at most a few items per order (default 2); everyone else
 -- keeps the round's limit (6). Set in the Admin discount box with the percentage and the list.
 -- get_order_form(), submit_order(), form_admin_discounts() are as in 20261214120000_form_discounts.sql
 -- except for the item limit; form_admin_set_discounts() takes the limit as a 4th argument.
+
+-- MART's choice (2026-12-14): round the member price up to the next 20 rupees, not 10
+-- the price after a discount: rounded up to the next 20 rupees (1199 -> 1080, 1299 -> 1180); no discount = the price itself
+create or replace function public.form_price(p_price integer, p_pct integer)
+returns integer
+language sql immutable set search_path = ''
+as $$
+  select case when coalesce(p_pct, 0) <= 0 then p_price
+              else (ceil(p_price * (100 - p_pct) / 2000.0) * 20)::integer end
+$$;
 
 alter table public.form_rounds
   add column discount_max_items integer not null default 2 check (discount_max_items between 1 and 6);
