@@ -1044,10 +1044,10 @@ describe('order form', () => {
   })
 
   describe('discounts for listed emails (e.g. MART members)', () => {
-    type F = { get_order_form: { round: { discount_pct: number }; products: { colour: string; price_inr: number; list_price_inr: number }[] } }
+    type F = { get_order_form: { round: { discount_pct: number; item_cap: number }; products: { colour: string; price_inr: number; list_price_inr: number }[] } }
     const form = async (who: Who) => (await as<F>(who, `select public.get_order_form()`)).rows[0].get_order_form
-    const setList = (who: Who, pct: number, emails: string[]) =>
-      as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[]) n`, [campaignId, pct, emails])
+    const setList = (who: Who, pct: number, emails: string[], max = 2) =>
+      as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[], $4) n`, [campaignId, pct, emails, max])
 
     it('the price is the full price less the percentage, rounded up to the next 10 rupees', async () => {
       const r = await db.query<{ a: number; b: number; c: number; d: number; e: number; f: number }>(
@@ -1064,11 +1064,13 @@ describe('order form', () => {
       expect(await fails(as('student', `select public.form_discount_pct($1)`, [campaignId]))).toMatch(/permission denied/)
       expect(await fails(setList('formadmin', 0, []))).toMatch(/between 1% and 90%/)
       expect(await fails(setList('formadmin', 95, []))).toMatch(/between 1% and 90%/)
+      expect(await fails(setList('formadmin', 10, [], 0))).toMatch(/between 1 and 6/)
+      expect(await fails(setList('formadmin', 10, [], 7))).toMatch(/between 1 and 6/)
       expect(await fails(setList('formadmin', 10, ['student@mdi.ac.in', 'not an email']))).toMatch(/Not an email ID: not an email/)
       const n = await setList('formadmin', 10, [' Student@MDI.ac.in ', 'x@mdi.ac.in', '', 'x@mdi.ac.in'])
       expect(n.rows[0].n).toBe(2)
       const d = await as<{ form_admin_discounts: { pct: number; emails: string[] } }>('formadmin', `select public.form_admin_discounts($1)`, [campaignId])
-      expect(d.rows[0].form_admin_discounts).toEqual({ pct: 10, emails: ['student@mdi.ac.in', 'x@mdi.ac.in'] })
+      expect(d.rows[0].form_admin_discounts).toEqual({ pct: 10, max_items: 2, emails: ['student@mdi.ac.in', 'x@mdi.ac.in'] })
     })
     it('a listed student sees the lower prices; everyone else sees the full price', async () => {
       const s = await form('student')
@@ -1077,6 +1079,15 @@ describe('order form', () => {
       const o = await form('student2')
       expect(o.round.discount_pct).toBe(0)
       expect(o.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[699, 699], [699, 699]])
+    })
+    it('a listed student may order at most 2 items per order; everyone else keeps the round limit (6)', async () => {
+      expect((await form('student')).round.item_cap).toBe(2)
+      expect((await form('student2')).round.item_cap).toBe(6)
+      expect(await fails(submit('student', [item(), item(), item()], { txn_id: 'DISCTXN00003' }))).toMatch(/At most 2 items/)
+      // the limit is set with the list
+      await setList('formadmin', 10, ['student@mdi.ac.in', 'x@mdi.ac.in'], 3)
+      expect((await form('student')).round.item_cap).toBe(3)
+      await setList('formadmin', 10, ['student@mdi.ac.in', 'x@mdi.ac.in'], 2)
     })
     it('the database charges the discounted total and saves what each item cost', async () => {
       // orders before the discount keep the product's price (no per-item price saved)
