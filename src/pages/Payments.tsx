@@ -88,7 +88,8 @@ export default function Payments() {
   const calc = useMemo(() => {
     const ps = payments ?? []
     const cost = new Map<string, number>()
-    for (const i of items) cost.set(i.buyer_id, (cost.get(i.buyer_id) ?? 0) + i.product.price_inr)
+    // a discounted form order saved what each item cost; others cost the product's price
+    for (const i of items) cost.set(i.buyer_id, (cost.get(i.buyer_id) ?? 0) + (i.price_inr ?? i.product.price_inr))
     const paid = new Map<string, number>()
     for (const p of ps) paid.set(p.buyer_id, (paid.get(p.buyer_id) ?? 0) + (p.amount_paid ?? 0))
     const txnCount = new Map<string, number>()
