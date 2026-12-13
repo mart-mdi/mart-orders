@@ -952,6 +952,29 @@ describe('order form', () => {
         delete from storage.objects where name = '${shot}';
         drop table t_o;`)
     })
+    it("the student's own batch can be No batch or another PG' batch, like the printed one", async () => {
+      expect(await fails(submit('student', [item()], { txn_id: 'SBATCHTXN0009' }, { ...details, batch: 'Batch 26' }))).toMatch(/Pick your batch/)
+      expect(await fails(submit('student', [item()], { txn_id: 'SBATCHTXN0009' }, { ...details, batch: "PG'2015" }))).toMatch(/Pick your batch/)
+      expect(await fails(submit('student', [item()], { txn_id: 'SBATCHTXN0009' }, { ...details, batch: '' }))).toMatch(/Pick your batch/)
+      for (const [i, [sent, saved]] of [['no batch', 'No batch'], [" pg'15 ", "PG'15"]].entries()) {
+        const shot = `${USERS.student.sub}/pay-sbatch-${i}.jpg`
+        const txn = `SBATCHTXN000${i}`
+        await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+        await submit('student', [item()], { txn_id: txn, screenshot_path: shot }, { ...details, batch: sent })
+        const r = await db.query<{ batch: string }>(
+          `select b.batch from public.buyers b join public.payments p on p.buyer_id = b.id where p.txn_id = $1`, [txn])
+        expect(r.rows[0].batch).toBe(saved)
+        // take this order out again: later tests count the student's orders
+        await db.exec(`
+          create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id = '${txn}';
+          delete from public.order_items where form_order_id in (select id from t_o);
+          delete from public.form_orders where id in (select id from t_o);
+          delete from public.payments where id in (select payment_id from t_o);
+          delete from storage.objects where name = '${shot}';
+          drop table t_o;`)
+      }
+      await db.exec(`update public.buyers set batch = 'PG''26' where user_id = '${USERS.student.sub}'`)
+    })
     it('a closed round takes no orders', async () => {
       await as('formadmin', `select public.form_admin_set_open($1, false)`, [campaignId])
       expect(await fails(submit('student', [item()], { txn_id: 'NEWTXN123456' }))).toMatch(/closed/)
