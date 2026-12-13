@@ -129,3 +129,19 @@ it('the order deadline rolls back and re-applies', async () => {
   expect(await has()).toEqual({ c: 1, f: 1 })
   await db.close()
 }, 60000)
+
+it('the sign-in page deadline grant rolls back and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  for (const f of readdirSync(mig).filter((x) => x.endsWith('.sql')).sort()) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const anon = async () => (await db.query<{ ok: boolean }>(`select has_function_privilege('anon', 'public.form_deadline()', 'execute') ok`)).rows[0].ok
+  expect(await anon()).toBe(true)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261213160000_form_deadline_public.down.sql'), 'utf8'))
+  expect(await anon()).toBe(false)
+  await db.exec(readFileSync(join(mig, '20261213160000_form_deadline_public.sql'), 'utf8'))
+  expect(await anon()).toBe(true)
+  await db.close()
+}, 60000)

@@ -835,20 +835,29 @@ describe('order form', () => {
       await as('formadmin', `update public.form_rounds set closes_at = null where campaign_id = $1`, [campaignId])
       expect(await deadline('student')).toBeNull()
     })
-    it('students cannot change it, and a signed-out visitor cannot read it', async () => {
+    const anonDeadline = () => db.transaction(async (tx) => {
+      await tx.exec('set local role anon')
+      return (await tx.query<{ d: string | null }>(`select public.form_deadline()::text as d`)).rows[0].d
+    })
+    it("students cannot change it; the sign-in page (signed out) can read it, but can't change it either", async () => {
       await as('student', `update public.form_rounds set closes_at = now() where campaign_id = $1`, [campaignId])
       const r = await db.query<{ closes_at: string | null }>(`select closes_at from public.form_rounds where campaign_id = $1`, [campaignId])
       expect(r.rows[0].closes_at).toBeNull()
+      expect(await anonDeadline()).toBeNull()
+      await as('formadmin', `update public.form_rounds set closes_at = '2026-12-20 18:00+05:30' where campaign_id = $1`, [campaignId])
+      expect(await anonDeadline()).not.toBeNull()
       expect(await fails(db.transaction(async (tx) => {
         await tx.exec('set local role anon')
-        await tx.query(`select public.form_deadline()`)
+        await tx.query(`update public.form_rounds set closes_at = null`)
       }))).toMatch(/permission denied/)
+      await as('formadmin', `update public.form_rounds set closes_at = null where campaign_id = $1`, [campaignId])
     })
     it("a closed round, or a team-only round for a non-member, shows no deadline", async () => {
       await as('formadmin', `update public.form_rounds set closes_at = now() + interval '2 days' where campaign_id = $1`, [campaignId])
       await as('formadmin', `update public.form_rounds set team_only = true where campaign_id = $1`, [campaignId])
       expect(await deadline('student')).toBeNull()
       expect(await deadline('ops')).not.toBeNull()
+      expect(await anonDeadline()).toBeNull()
       await as('formadmin', `update public.form_rounds set team_only = false where campaign_id = $1`, [campaignId])
       await as('formadmin', `select public.form_admin_set_open($1, false)`, [campaignId])
       expect(await deadline('student')).toBeNull()
