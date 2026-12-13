@@ -825,6 +825,38 @@ describe('order form', () => {
     })
   })
 
+  describe('order deadline (countdown on the form)', () => {
+    const deadline = async (who: Who) =>
+      (await as<{ d: string | null }>(who, `select public.form_deadline()::text as d`)).rows[0].d
+    it('none at first; a form admin sets it and students read it; clearing it removes it', async () => {
+      expect(await deadline('student')).toBeNull()
+      await as('formadmin', `update public.form_rounds set closes_at = '2026-12-20 18:00+05:30' where campaign_id = $1`, [campaignId])
+      expect(new Date((await deadline('student'))!.replace(' ', 'T').replace(/\+00$/, 'Z')).toISOString()).toBe('2026-12-20T12:30:00.000Z')
+      await as('formadmin', `update public.form_rounds set closes_at = null where campaign_id = $1`, [campaignId])
+      expect(await deadline('student')).toBeNull()
+    })
+    it('students cannot change it, and a signed-out visitor cannot read it', async () => {
+      await as('student', `update public.form_rounds set closes_at = now() where campaign_id = $1`, [campaignId])
+      const r = await db.query<{ closes_at: string | null }>(`select closes_at from public.form_rounds where campaign_id = $1`, [campaignId])
+      expect(r.rows[0].closes_at).toBeNull()
+      expect(await fails(db.transaction(async (tx) => {
+        await tx.exec('set local role anon')
+        await tx.query(`select public.form_deadline()`)
+      }))).toMatch(/permission denied/)
+    })
+    it("a closed round, or a team-only round for a non-member, shows no deadline", async () => {
+      await as('formadmin', `update public.form_rounds set closes_at = now() + interval '2 days' where campaign_id = $1`, [campaignId])
+      await as('formadmin', `update public.form_rounds set team_only = true where campaign_id = $1`, [campaignId])
+      expect(await deadline('student')).toBeNull()
+      expect(await deadline('ops')).not.toBeNull()
+      await as('formadmin', `update public.form_rounds set team_only = false where campaign_id = $1`, [campaignId])
+      await as('formadmin', `select public.form_admin_set_open($1, false)`, [campaignId])
+      expect(await deadline('student')).toBeNull()
+      await as('formadmin', `select public.form_admin_set_open($1, true)`, [campaignId])
+      await as('formadmin', `update public.form_rounds set closes_at = null where campaign_id = $1`, [campaignId])
+    })
+  })
+
   describe('form theme (super admins only)', () => {
     const look = () => db.transaction(async (tx) => {
       await tx.exec('set local role anon')
