@@ -111,3 +111,21 @@ it("the student's batch options roll back to the previous submit_order and re-ap
   expect(await def()).toBe(after)
   await db.close()
 }, 60000)
+
+it('the order deadline rolls back and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  for (const f of readdirSync(mig).filter((x) => x.endsWith('.sql')).sort()) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const has = async () => (await db.query<{ c: number; f: number }>(
+    `select (select count(*)::int from information_schema.columns where table_name = 'form_rounds' and column_name = 'closes_at') c,
+            (select count(*)::int from pg_proc where proname = 'form_deadline') f`)).rows[0]
+  expect(await has()).toEqual({ c: 1, f: 1 })
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261213150000_form_deadline.down.sql'), 'utf8'))
+  expect(await has()).toEqual({ c: 0, f: 0 })
+  await db.exec(readFileSync(join(mig, '20261213150000_form_deadline.sql'), 'utf8'))
+  expect(await has()).toEqual({ c: 1, f: 1 })
+  await db.close()
+}, 60000)
