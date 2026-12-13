@@ -1043,6 +1043,89 @@ describe('order form', () => {
     })
   })
 
+  describe('discounts for listed emails (e.g. MART members)', () => {
+    type F = { get_order_form: { round: { discount_pct: number; item_cap: number }; products: { colour: string; price_inr: number; list_price_inr: number }[] } }
+    const form = async (who: Who) => (await as<F>(who, `select public.get_order_form()`)).rows[0].get_order_form
+    const setList = (who: Who, pct: number, emails: string[], max = 2) =>
+      as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[], $4) n`, [campaignId, pct, emails, max])
+
+    it('the price is the full price less the percentage, rounded up to the next 20 rupees', async () => {
+      const r = await db.query<{ a: number; b: number; c: number; d: number; e: number; f: number }>(
+        `select public.form_price(1199, 10) a, public.form_price(1299, 10) b, public.form_price(699, 10) c,
+                public.form_price(1049, 10) d, public.form_price(1199, 0) e, public.form_price(0, 10) f`)
+      expect(r.rows[0]).toEqual({ a: 1080, b: 1180, c: 640, d: 960, e: 1199, f: 0 })
+    })
+    it('only form admins see and change the list; it is tidied and checked', async () => {
+      for (const w of ['student', 'admin'] as const) {
+        expect(await fails(setList(w, 10, ['student@mdi.ac.in']))).toMatch(/Only form admins/)
+        expect(await fails(as(w, `select public.form_admin_discounts($1)`, [campaignId]))).toMatch(/Only form admins/)
+      }
+      expect(await fails(as('student', `select * from public.form_discounts`))).toMatch(/permission denied/)
+      expect(await fails(as('student', `select public.form_discount_pct($1)`, [campaignId]))).toMatch(/permission denied/)
+      expect(await fails(setList('formadmin', 0, []))).toMatch(/between 1% and 90%/)
+      expect(await fails(setList('formadmin', 95, []))).toMatch(/between 1% and 90%/)
+      expect(await fails(setList('formadmin', 10, [], 0))).toMatch(/between 1 and 6/)
+      expect(await fails(setList('formadmin', 10, [], 7))).toMatch(/between 1 and 6/)
+      expect(await fails(setList('formadmin', 10, ['student@mdi.ac.in', 'not an email']))).toMatch(/Not an email ID: not an email/)
+      const n = await setList('formadmin', 10, [' Student@MDI.ac.in ', 'x@mdi.ac.in', '', 'x@mdi.ac.in'])
+      expect(n.rows[0].n).toBe(2)
+      const d = await as<{ form_admin_discounts: { pct: number; emails: string[] } }>('formadmin', `select public.form_admin_discounts($1)`, [campaignId])
+      expect(d.rows[0].form_admin_discounts).toEqual({ pct: 10, max_items: 2, emails: ['student@mdi.ac.in', 'x@mdi.ac.in'] })
+    })
+    it('a listed student sees the lower prices; everyone else sees the full price', async () => {
+      const s = await form('student')
+      expect(s.round.discount_pct).toBe(10)
+      expect(s.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[640, 699], [640, 699]])
+      const o = await form('student2')
+      expect(o.round.discount_pct).toBe(0)
+      expect(o.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[699, 699], [699, 699]])
+    })
+    it('a listed student may order at most 2 items per order; everyone else keeps the round limit (6)', async () => {
+      expect((await form('student')).round.item_cap).toBe(2)
+      expect((await form('student2')).round.item_cap).toBe(6)
+      expect(await fails(submit('student', [item(), item(), item()], { txn_id: 'DISCTXN00003' }))).toMatch(/At most 2 items/)
+      // the limit is set with the list
+      await setList('formadmin', 10, ['student@mdi.ac.in', 'x@mdi.ac.in'], 3)
+      expect((await form('student')).round.item_cap).toBe(3)
+      await setList('formadmin', 10, ['student@mdi.ac.in', 'x@mdi.ac.in'], 2)
+    })
+    it('the database charges the discounted total and saves what each item cost', async () => {
+      // orders before the discount keep the product's price (no per-item price saved)
+      const before = await db.query<{ n: number }>(`select count(*)::int n from public.order_items where price_inr is not null`)
+      expect(before.rows[0].n).toBe(0)
+      const shot = `${USERS.student.sub}/pay-disc.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      const r = await submit('student', [item(), item({ product_id: pinkId })], { txn_id: 'DISCTXN00001', screenshot_path: shot })
+      expect(r.rows[0].submit_order.total_inr).toBe(640 + 640)
+      const pay = await db.query<{ amount_paid: number; total_inr: number }>(
+        `select p.amount_paid, o.total_inr from public.payments p join public.form_orders o on o.payment_id = p.id where p.txn_id = 'DISCTXN00001'`)
+      expect(pay.rows[0]).toEqual({ amount_paid: 1280, total_inr: 1280 })
+      const items = await db.query<{ price_inr: number }>(
+        `select i.price_inr from public.order_items i join public.form_orders o on o.id = i.form_order_id
+           join public.payments p on p.id = o.payment_id where p.txn_id = 'DISCTXN00001'`)
+      expect(items.rows.map((x) => x.price_inr)).toEqual([640, 640])
+      // the change to the list is in the activity log
+      const log = await db.query<{ n: number }>(`select count(*)::int n from public.audit_log where table_name = 'form_discounts' and actor_email = 'formadmin@mdi.ac.in'`)
+      expect(log.rows[0].n).toBe(2)
+      // take this order out again: later tests count the student's orders
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id = 'DISCTXN00001';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
+    })
+    it('a new percentage applies at once, and an empty list ends the discount', async () => {
+      await setList('formadmin', 20, ['student@mdi.ac.in'])
+      expect((await form('student')).products[0].price_inr).toBe(560)
+      expect(await setList('formadmin', 20, []).then((r) => r.rows[0].n)).toBe(0)
+      const s = await form('student')
+      expect(s.round.discount_pct).toBe(0)
+      expect(s.products[0].price_inr).toBe(699)
+    })
+  })
+
   describe('a student sees only their own orders', () => {
     it('my_orders lists the order with its items and statuses', async () => {
       const r = await as<{ my_orders: { total_inr: number; payment_status: string; items: { status: string; size: string }[] }[] }>('student', `select public.my_orders()`)

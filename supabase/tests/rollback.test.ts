@@ -50,12 +50,13 @@ it('security, storage and order-form migrations roll back in reverse order and r
   const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
   const trig = async () => (await db.query<{ n: number }>(`select count(*)::int n from pg_trigger where tgname like 'form\_%\_audit'`)).rows[0].n
   expect(await def('public.submit_order(uuid,jsonb,jsonb,jsonb)')).toContain('submit_order:txn:')
-  expect(await trig()).toBe(5)
+  // 5 from the security review, plus form_discounts_audit (20261214120000, not rolled back here)
+  expect(await trig()).toBe(6)
   // undo the security-review migration: back to exactly what 20261123120100 defined
   await db.exec(readFileSync(join(rb, '20261124120000_order_form_security.down.sql'), 'utf8'))
   expect(await def('public.submit_order(uuid,jsonb,jsonb,jsonb)')).not.toContain('submit_order:txn:')
   expect(await def('public.enforce_member_signup()')).not.toContain('raw_app_meta_data')
-  expect(await trig()).toBe(0)
+  expect(await trig()).toBe(1)
   expect(await count()).toEqual({ buckets: 2, policies: 6 })
   await db.exec(readFileSync(join(rb, '20261123120200_order_form_storage.down.sql'), 'utf8'))
   expect(await count()).toEqual({ buckets: 0, policies: 0 })
@@ -65,7 +66,7 @@ it('security, storage and order-form migrations roll back in reverse order and r
   await db.exec(readFileSync(join(mig, '20261123120200_order_form_storage.sql'), 'utf8'))
   await db.exec(readFileSync(join(mig, '20261124120000_order_form_security.sql'), 'utf8'))
   expect(await count()).toEqual({ buckets: 2, policies: 6 })
-  expect(await trig()).toBe(5)
+  expect(await trig()).toBe(6)
   await db.close()
 }, 60000)
 
@@ -143,5 +144,64 @@ it('the sign-in page deadline grant rolls back and re-applies', async () => {
   expect(await anon()).toBe(false)
   await db.exec(readFileSync(join(mig, '20261213160000_form_deadline_public.sql'), 'utf8'))
   expect(await anon()).toBe(true)
+  await db.close()
+}, 60000)
+
+it('discounts for listed emails roll back to the previous prices and re-apply', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
+  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)']
+  const left = async () => (await db.query<{ t: number; c: number; f: number }>(
+    `select (select count(*)::int from information_schema.tables where table_name = 'form_discounts') t,
+            (select count(*)::int from information_schema.columns where (table_name, column_name) in (('order_items', 'price_inr'), ('form_rounds', 'discount_pct'))) c,
+            (select count(*)::int from pg_proc where proname in ('form_price', 'form_discount_pct', 'form_admin_discounts', 'form_admin_set_discounts')) f`)).rows[0]
+  for (const f of all.filter((f) => f < '20261214120000_form_discounts.sql')) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await Promise.all(fns.map(def))
+  await db.exec(readFileSync(join(mig, '20261214120000_form_discounts.sql'), 'utf8'))
+  const after = await Promise.all(fns.map(def))
+  expect(after[0]).toContain('list_price_inr')
+  expect(after[1]).toContain('form_price(v_product.price_inr, v_pct)')
+  expect(await left()).toEqual({ t: 1, c: 2, f: 4 })
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261214120000_form_discounts.down.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(before)
+  expect(await left()).toEqual({ t: 0, c: 0, f: 0 })
+  await db.exec(readFileSync(join(mig, '20261214120000_form_discounts.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(after)
+  await db.close()
+}, 60000)
+
+it('the item limit for listed emails rolls back to the previous functions and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const FILE = '20261214130000_form_discount_max_items.sql'
+  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)', 'public.form_admin_discounts(uuid)', 'public.form_price(integer,integer)']
+  const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
+  const setFn = async () => (await db.query<{ a: string }>(`select pg_get_function_identity_arguments(p.oid) a from pg_proc p where proname = 'form_admin_set_discounts'`)).rows.map((r) => r.a)
+  const col = async () => (await db.query<{ n: number }>(`select count(*)::int n from information_schema.columns where table_name = 'form_rounds' and column_name = 'discount_max_items'`)).rows[0].n
+  const granted = async (sig: string) => (await db.query<{ ok: boolean }>(`select has_function_privilege('authenticated', '${sig}', 'execute') ok`)).rows[0].ok
+  for (const f of all.filter((f) => f < FILE)) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await Promise.all(fns.map(def))
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  const after = await Promise.all(fns.map(def))
+  expect(after[0]).toContain('discount_max_items')
+  expect(await setFn()).toEqual(['p_campaign_id uuid, p_pct integer, p_emails text[], p_max_items integer'])
+  expect(await granted('public.form_admin_set_discounts(uuid,integer,text[],integer)')).toBe(true)
+  expect(await col()).toBe(1)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261214130000_form_discount_max_items.down.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(before)
+  expect(await setFn()).toEqual(['p_campaign_id uuid, p_pct integer, p_emails text[]'])
+  expect(await granted('public.form_admin_set_discounts(uuid,integer,text[])')).toBe(true)
+  expect(await col()).toBe(0)
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(after)
   await db.close()
 }, 60000)

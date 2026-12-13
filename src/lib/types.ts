@@ -69,6 +69,8 @@ export interface OrderItem {
   status_changed_at: string | null
   source_timestamp: string | null
   source_slot: number | null
+  /** what it cost on the order form after a discount; null/absent = the product's price */
+  price_inr?: number | null
   created_at: string
 }
 
