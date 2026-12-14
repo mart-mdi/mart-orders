@@ -1046,8 +1046,8 @@ describe('order form', () => {
   describe('discounts for listed emails (e.g. MART members)', () => {
     type F = { get_order_form: { round: { discount_pct: number; item_cap: number; discount_items: number | null }; products: { colour: string; price_inr: number; list_price_inr: number }[] } }
     const form = async (who: Who) => (await as<F>(who, `select public.get_order_form()`)).rows[0].get_order_form
-    const setList = (who: Who, pct: number, emails: string[], max = 2) =>
-      as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[], $4) n`, [campaignId, pct, emails, max])
+    const setList = (who: Who, pct: number, emails: string[], max = 2, prices: Record<string, unknown> = {}) =>
+      as<{ n: number }>(who, `select public.form_admin_set_discounts($1, $2, $3::text[], $4, $5::jsonb) n`, [campaignId, pct, emails, max, JSON.stringify(prices)])
 
     it('the price is the full price less the percentage, rounded up to the next 20 rupees', async () => {
       const r = await db.query<{ a: number; b: number; c: number; d: number; e: number; f: number }>(
@@ -1070,7 +1070,7 @@ describe('order form', () => {
       const n = await setList('formadmin', 10, [' Student@MDI.ac.in ', 'x@mdi.ac.in', '', 'x@mdi.ac.in'])
       expect(n.rows[0].n).toBe(2)
       const d = await as<{ form_admin_discounts: { pct: number; emails: string[] } }>('formadmin', `select public.form_admin_discounts($1)`, [campaignId])
-      expect(d.rows[0].form_admin_discounts).toEqual({ pct: 10, max_items: 2, emails: ['student@mdi.ac.in', 'x@mdi.ac.in'] })
+      expect(d.rows[0].form_admin_discounts).toEqual({ pct: 10, max_items: 2, prices: {}, emails: ['student@mdi.ac.in', 'x@mdi.ac.in'] })
     })
     it('a listed student sees the lower prices; everyone else sees the full price', async () => {
       const s = await form('student')
@@ -1118,6 +1118,34 @@ describe('order form', () => {
         delete from public.payments where id in (select payment_id from t_o);
         delete from storage.objects where name = '${shot}';
         drop table t_o;`)
+    })
+    it('a member price can be set outright per full price (e.g. 699 -> 599), and it is checked', async () => {
+      const emails = ['student@mdi.ac.in', 'x@mdi.ac.in']
+      for (const bad of [{ 699: 699 }, { 699: 0 }, { 699: 599.5 }, { 699: '599' }, { abc: 5 }, { 699: -1 }]) {
+        expect(await fails(setList('formadmin', 10, emails, 2, bad)), JSON.stringify(bad)).toMatch(/member price for ₹.* below/)
+      }
+      expect(await fails(as('formadmin', `select public.form_admin_set_discounts($1, 10, '{}'::text[], 2, '[1]'::jsonb)`, [campaignId]))).toMatch(/Member prices must be/)
+      await setList('formadmin', 10, emails, 2, { 699: 599, 1299: 999 })
+      const d = await as<{ form_admin_discounts: { prices: Record<string, number> } }>('formadmin', `select public.form_admin_discounts($1)`, [campaignId])
+      expect(d.rows[0].form_admin_discounts.prices).toEqual({ 699: 599, 1299: 999 })
+      expect((await form('student')).products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[599, 699], [599, 699]])
+      expect((await form('student2')).products.map((p) => p.price_inr)).toEqual([699, 699])
+      // the database charges it too (2 discounted, 1 in full)
+      const shot = `${USERS.student.sub}/pay-mp.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      const r = await submit('student', [item(), item(), item()], { txn_id: 'DISCTXN00005', screenshot_path: shot })
+      expect(r.rows[0].submit_order.total_inr).toBe(599 + 599 + 699)
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id = 'DISCTXN00005';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
+      // a price without a member price uses the percentage; clearing the prices goes back to the percentage
+      await setList('formadmin', 10, emails, 2, { 1299: 999 })
+      expect((await form('student')).products[0].price_inr).toBe(640)
+      await setList('formadmin', 10, emails)
     })
     it('a new percentage applies at once, and an empty list ends the discount', async () => {
       await setList('formadmin', 20, ['student@mdi.ac.in'])
