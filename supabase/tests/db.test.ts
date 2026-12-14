@@ -925,7 +925,7 @@ describe('order form', () => {
       expect(await fails(submit('student', [item({ product_id: pinkId, size: 'XXXXL' })]))).toMatch(/pick a size/)
       expect(await fails(submit('student', [item({ size: 'M<script>' })]))).toMatch(/pick a size/) // custom sizes: plain text only
       expect(await fails(submit('student', [item({ product_id: pinkId, size: 'Chest 38' })]))).toMatch(/pick a size/) // no custom sizes for pink
-      expect(await fails(submit('student', [item({ print_name: 'ASHA123' })]))).toMatch(/name on the back/)
+      expect(await fails(submit('student', [item({ print_name: 'ASHA\u0007' })]))).toMatch(/name on the back/) // control characters
       expect(await fails(submit('student', [item({ print_name: 'ABCDEFGHIJKLM' })]))).toMatch(/name on the back/) // 13 > 12
       expect(await fails(submit('student', [item({ print_batch: 'Batch 26' })]))).toMatch(/batch to print/)
       expect(await fails(submit('student', [item({ print_batch: "PG'2015" })]))).toMatch(/batch to print/)
@@ -948,13 +948,13 @@ describe('order form', () => {
       expect(await fails(asClaims(gmail, `select public.get_order_form()`))).toMatch(/Sign in/)
     })
     it('saves buyer, one item per row and a payment in one go; the total comes from the database', async () => {
-      const r = await submit('student', [item(), item({ product_id: pinkId, size: 'xxs', print_name: null })])
+      const r = await submit('student', [item({ print_name: 'ib028 #1!' }), item({ product_id: pinkId, size: 'xxs', print_name: null })])
       expect(r.rows[0].submit_order).toMatchObject({ items: 2, total_inr: 699 + 699 })
       const items = await db.query<{ size: string; print_name: string | null; batch: string; source_slot: number }>(
         `select i.size, i.print_name, i.batch, i.source_slot from public.order_items i join public.buyers b on b.id = i.buyer_id
           where b.roll_no = 'PGP26-500' order by i.source_slot`)
       expect(items.rows).toEqual([
-        { size: 'M', print_name: 'ASHA', batch: "PG'26", source_slot: 1 },
+        { size: 'M', print_name: 'IB028 #1!', batch: "PG'26", source_slot: 1 }, // numbers and symbols print as typed
         { size: 'XXS', print_name: null, batch: "PG'26", source_slot: 2 },
       ])
       const b = await db.query<{ phone: string; user_id: string; email: string }>(`select phone, user_id, email from public.buyers where roll_no = 'PGP26-500'`)
