@@ -205,3 +205,28 @@ it('the item limit for listed emails rolls back to the previous functions and re
   expect(await Promise.all(fns.map(def))).toEqual(after)
   await db.close()
 }, 60000)
+
+it('the discount on a few items rolls back to the previous functions and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const FILE = '20261214140000_form_discount_items.sql'
+  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)', 'public.form_admin_set_discounts(uuid,integer,text[],integer)']
+  const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
+  const note = async () => (await db.query<{ c: string | null }>(`select col_description('public.form_rounds'::regclass, a.attnum) c from pg_attribute a where a.attrelid = 'public.form_rounds'::regclass and a.attname = 'discount_max_items'`)).rows[0].c
+  for (const f of all.filter((f) => f < FILE)) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await Promise.all(fns.map(def))
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  const after = await Promise.all(fns.map(def))
+  expect(after[0]).toContain('discount_items')
+  expect(await note()).toMatch(/at most this many items/)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261214140000_form_discount_items.down.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(before)
+  expect(await note()).toBeNull()
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(after)
+  await db.close()
+}, 60000)
