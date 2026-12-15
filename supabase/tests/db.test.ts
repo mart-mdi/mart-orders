@@ -1147,6 +1147,30 @@ describe('order form', () => {
       expect((await form('student')).products[0].price_inr).toBe(640)
       await setList('formadmin', 10, emails)
     })
+    it('the discount is for 2 items per student across all their orders, not per order', async () => {
+      const shot = `${USERS.student.sub}/pay-per.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      expect(await fails(as('student', `select public.form_discount_used($1)`, [campaignId]))).toMatch(/permission denied/)
+      // 1st order: 1 item, discounted; 1 discounted item left
+      expect((await submit('student', [item()], { txn_id: 'PERTXN00001', screenshot_path: shot })).rows[0].submit_order.total_inr).toBe(640)
+      expect((await form('student')).round.discount_items).toBe(1)
+      // 2nd order: 2 items, the discount on only 1
+      expect((await submit('student', [item(), item()], { txn_id: 'PERTXN00002', screenshot_path: shot })).rows[0].submit_order.total_inr).toBe(640 + 699)
+      expect((await form('student')).round.discount_items).toBe(0)
+      // 3rd order (MART has checked the first two, so the "3 waiting" limit doesn't stop it): all at the full price
+      await db.query(`update public.payments set status = 'received' where txn_id in ('PERTXN00001', 'PERTXN00002')`)
+      expect((await submit('student', [item()], { txn_id: 'PERTXN00003', screenshot_path: shot })).rows[0].submit_order.total_inr).toBe(699)
+      // not on the list: no discount at all
+      expect((await form('student2')).round.discount_items).toBe(null)
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id like 'PERTXN%';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
+      expect((await form('student')).round.discount_items).toBe(2)
+    })
     it('a new percentage applies at once, and an empty list ends the discount', async () => {
       await setList('formadmin', 20, ['student@mdi.ac.in'])
       expect((await form('student')).products[0].price_inr).toBe(560)
