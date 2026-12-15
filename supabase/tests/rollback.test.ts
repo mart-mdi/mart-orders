@@ -263,3 +263,28 @@ it('member prices roll back to the previous functions and re-apply', async () =>
   expect(await Promise.all(fns.map(def))).toEqual(after)
   await db.close()
 }, 60000)
+
+it('the @mandevian.com sign-in rolls back to the previous functions and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const FILE = '20261215140000_form_student_domains.sql'
+  const fns = ['public.enforce_member_signup()', 'public.student_email()']
+  const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
+  const has = async () => (await db.query<{ n: number }>(`select count(*)::int n from pg_proc where proname = 'is_student_email'`)).rows[0].n
+  for (const f of all.filter((f) => f < FILE)) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await Promise.all(fns.map(def))
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  const after = await Promise.all(fns.map(def))
+  expect(after[1]).toContain('is_student_email')
+  expect(await has()).toBe(1)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261215140000_form_student_domains.down.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(before)
+  expect(await has()).toBe(0)
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(after)
+  await db.close()
+}, 60000)
