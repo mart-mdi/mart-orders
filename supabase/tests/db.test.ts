@@ -173,7 +173,7 @@ describe('migrations', () => {
 describe('sign-in gate', () => {
   it('refuses to create an auth user who is not @mdi.ac.in and not on the team list', async () => {
     const msg = await fails(db.query(`insert into auth.users (email) values ('random@gmail.com')`))
-    expect(msg).toMatch(/Only @mdi.ac.in Google accounts/) // a Google sign-up (the stub's default)
+    expect(msg).toMatch(/Only @mdi.ac.in or @mandevian.com Google accounts/) // a Google sign-up (the stub's default)
   })
   it('lets a form guest (non-MDI, added in the SQL editor) sign up and order as a student, nothing more', async () => {
     const guest = { sub: '00000000-0000-0000-0000-000000000020', email: 'Tester@Gmail.com', role: 'authenticated', app_metadata: { provider: 'google', providers: ['google'] } }
@@ -185,6 +185,17 @@ describe('sign-in gate', () => {
     // the list itself is SQL-editor only
     expect(await fails(asClaims(guest, `select * from public.form_guests`))).toMatch(/permission denied/)
     expect(await fails(asClaims(guest, `insert into public.form_guests (email) values ('x@gmail.com')`))).toMatch(/permission denied/)
+  })
+  it('lets a @mandevian.com (MDI alumni) account sign up and order as a student, with no MART Orders access', async () => {
+    const alum = { sub: '00000000-0000-0000-0000-000000000021', email: 'Some.Alum@Mandevian.com', role: 'authenticated', app_metadata: { provider: 'google', providers: ['google'] } }
+    await db.query(`insert into auth.users (id, email) values ($1, $2)`, [alum.sub, alum.email])
+    const r = await asClaims<{ e: string | null; member: boolean; mdi: boolean }>(alum,
+      `select public.student_email() as e, public.my_role() is not null as member, public.is_mdi_email(public.signed_in_email()) as mdi`)
+    expect(r.rows[0]).toEqual({ e: 'some.alum@mandevian.com', member: false, mdi: false })
+    // only those two domains: look-alikes are refused
+    for (const e of ['x@notmandevian.com', 'x@mandevian.com.evil.org', 'x@mdi.ac.in.evil.org']) {
+      expect(await fails(db.query(`insert into auth.users (email) values ($1)`, [e])), e).toMatch(/Only @mdi.ac.in or @mandevian.com/)
+    }
   })
   it('lets any @mdi.ac.in account sign up (students, for the order form) without making them members', async () => {
     await db.query(`insert into auth.users (email) values ('Fresh.Student@mdi.ac.in')`)
