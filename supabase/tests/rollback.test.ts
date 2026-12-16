@@ -288,3 +288,28 @@ it('the @mandevian.com sign-in rolls back to the previous functions and re-appli
   expect(await Promise.all(fns.map(def))).toEqual(after)
   await db.close()
 }, 60000)
+
+it('the checkout address rolls back to the previous functions and re-applies', async () => {
+  const src = readFileSync(join(ROOT, 'supabase/tests/db.test.ts'), 'utf8')
+  const stub = /const SUPABASE_STUB = `([\s\S]*?)`/.exec(src)![1]
+  const db = new PGlite()
+  await db.exec(stub)
+  const mig = join(ROOT, 'supabase/migrations')
+  const all = readdirSync(mig).filter((f) => f.endsWith('.sql')).sort()
+  const FILE = '20261216120000_form_address.sql'
+  const fns = ['public.get_order_form()', 'public.submit_order(uuid,jsonb,jsonb,jsonb)']
+  const def = async (f: string) => (await db.query<{ d: string }>(`select pg_get_functiondef('${f}'::regprocedure) d`)).rows[0].d
+  const col = async () => (await db.query<{ n: number }>(`select count(*)::int n from information_schema.columns where table_name = 'buyers' and column_name = 'address'`)).rows[0].n
+  for (const f of all.filter((f) => f < FILE)) await db.exec(readFileSync(join(mig, f), 'utf8'))
+  const before = await Promise.all(fns.map(def))
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  const after = await Promise.all(fns.map(def))
+  expect(after[1]).toContain('v_address')
+  expect(await col()).toBe(1)
+  await db.exec(readFileSync(join(ROOT, 'supabase/rollback/20261216120000_form_address.down.sql'), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(before)
+  expect(await col()).toBe(0)
+  await db.exec(readFileSync(join(mig, FILE), 'utf8'))
+  expect(await Promise.all(fns.map(def))).toEqual(after)
+  await db.close()
+}, 60000)

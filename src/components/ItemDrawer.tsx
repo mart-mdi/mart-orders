@@ -140,6 +140,12 @@ function ItemDrawerInner({ item, onClose }: { item: ItemView; onClose(): void })
         </dd>
         <dt>Contact</dt>
         <dd className="muted">{[item.buyer.email, item.buyer.phone].filter(Boolean).join(' · ') || '—'}</dd>
+        {item.buyer.address && (
+          <>
+            <dt>Address</dt>
+            <dd>{item.buyer.address} <span className="subtle">(Porter delivery)</span></dd>
+          </>
+        )}
         <dt>Section</dt>
         <dd>{[item.buyer.course, item.buyer.section].filter(Boolean).join(' · ') || '—'}</dd>
         <dt>Product</dt>

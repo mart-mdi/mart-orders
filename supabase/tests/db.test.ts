@@ -1192,6 +1192,40 @@ describe('order form', () => {
     })
   })
 
+  describe('an optional delivery address at checkout', () => {
+    const me = async () => (await as<{ get_order_form: { me: { address: string | null } | null } }>('student', `select public.get_order_form()`)).rows[0].get_order_form.me
+    const addr = async () => (await db.query<{ a: string | null }>(`select address a from public.buyers where roll_no = 'PGP26-500'`)).rows[0].a
+    const order = async (txn: string, address: unknown) => {
+      const shot = `${USERS.student.sub}/pay-${txn}.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      await submit('student', [item()], { txn_id: txn, screenshot_path: shot }, { ...details, address })
+      // take it out again: later tests count the student's orders
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id = '${txn}';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
+    }
+    it('is saved on the student record as one line, and filled in on the next visit', async () => {
+      await order('ADDRTXN00001', '  Flat 2, Tower B\n Sector 45 \r\n Gurugram 122003  ')
+      expect(await addr()).toBe('Flat 2, Tower B, Sector 45, Gurugram 122003')
+      expect((await me())?.address).toBe('Flat 2, Tower B, Sector 45, Gurugram 122003')
+    })
+    it('left blank (or missing) on a later order, it is cleared', async () => {
+      await order('ADDRTXN00002', '   ')
+      expect(await addr()).toBeNull()
+      await order('ADDRTXN00003', 'Hostel? no: C-12, DLF Phase 1, Gurugram')
+      await order('ADDRTXN00004', undefined)
+      expect(await addr()).toBeNull()
+    })
+    it('is at most 300 characters', async () => {
+      expect(await fails(submit('student', [item()], { txn_id: 'ADDRTXN00005' }, { ...details, address: 'x'.repeat(301) }))).toMatch(/at most 300/)
+      expect(await fails(db.query(`update public.buyers set address = '' where roll_no = 'PGP26-500'`))).toMatch(/check constraint/)
+    })
+  })
+
   describe('a student sees only their own orders', () => {
     it('my_orders lists the order with its items and statuses', async () => {
       const r = await as<{ my_orders: { total_inr: number; payment_status: string; items: { status: string; size: string }[] }[] }>('student', `select public.my_orders()`)
