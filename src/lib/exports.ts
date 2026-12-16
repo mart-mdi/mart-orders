@@ -24,6 +24,7 @@ export interface ExportLine {
   name: string
   email: string | null
   phone: string | null
+  address: string | null
   batch: string | null
   section: string | null
   /** e.g. "Navy Blue M ×2, Black L" — the items this line is about */
@@ -89,6 +90,7 @@ export function buildExport(
       name: b.name,
       email: b.email,
       phone: b.phone,
+      address: b.address ?? null,
       batch: matching[0].batch ?? b.batch,
       section: b.section,
     }
@@ -139,7 +141,7 @@ export function emailList(lines: ExportLine[]): string {
 }
 
 export function exportRows(lines: ExportLine[], kind: ExportKind): (string | number)[][] {
-  const head = ['Roll number', 'Name', 'Email', 'Phone', 'Batch', 'Section', 'Items', 'Count']
+  const head = ['Roll number', 'Name', 'Email', 'Phone', 'Address', 'Batch', 'Section', 'Items', 'Count']
   if (kind === 'call_list') head.push('Still with vendor')
   if (kind === 'collected') head.push('Handed over by', 'Collected by')
   return [
@@ -150,6 +152,7 @@ export function exportRows(lines: ExportLine[], kind: ExportKind): (string | num
         l.name,
         l.email ?? '',
         l.phone ?? '',
+        l.address ?? '',
         l.batch ?? '',
         l.section ?? '',
         l.shirts,

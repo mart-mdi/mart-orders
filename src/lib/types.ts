@@ -55,6 +55,8 @@ export interface Buyer {
   batch: string | null
   course: string | null
   section: string | null
+  /** delivery address from the order form (outside campus, Delhi NCR); absent on older databases */
+  address?: string | null
 }
 
 export interface OrderItem {
