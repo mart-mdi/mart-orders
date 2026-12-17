@@ -73,6 +73,8 @@ export interface OrderItem {
   source_slot: number | null
   /** what it cost on the order form after a discount; null/absent = the product's price */
   price_inr?: number | null
+  /** the order-form order it came from; its first 8 hex digits are the order ID the student sees */
+  form_order_id?: string | null
   created_at: string
 }
 
@@ -115,6 +117,8 @@ export interface Payment {
   screenshot_url: string | null
   /** screenshot uploaded on the order form (Storage bucket payment-screenshots) */
   screenshot_path?: string | null
+  /** order-form orders paid by this payment (Payments page only) */
+  form_orders?: { id: string }[]
   status: PaymentStatus
   note: string | null
   checked_by: string | null

@@ -27,6 +27,13 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   return formatDate(iso)
 }
 
+/** True if `needle` (as typed) is the start of this order-form order's ID, e.g. "2A9D988F" or "#2a9d 988f".
+ *  Needs 6+ hex digits so short roll numbers or names don't match by accident. */
+export function isOrderId(orderId: string | null | undefined, needle: string): boolean {
+  const n = needle.replace(/[\s#-]/g, '').toLowerCase()
+  return !!orderId && /^[0-9a-f]{6,32}$/.test(n) && orderId.replace(/-/g, '').startsWith(n)
+}
+
 export function inr(n: number): string {
   return `₹${n.toLocaleString('en-IN')}`
 }
