@@ -1437,6 +1437,19 @@ kbd {
   flex: 1;
   min-width: 0;
 }
+.round-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+/* the name keeps a readable width; on a phone the buttons drop to their own line */
+.round-row .body {
+  flex: 1 1 220px;
+}
+.round-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .feed-item .when {
   color: var(--text-subtle);
   font-size: 12px;

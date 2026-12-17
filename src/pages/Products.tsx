@@ -100,13 +100,14 @@ export default function Products() {
         <div className="card">
           <div className="card-head"><h3>Sales rounds</h3></div>
           {campaigns.map((c) => (
-            <div key={c.id} className="feed-item" style={{ alignItems: 'center' }}>
+            <div key={c.id} className="feed-item round-row">
               <div className="body">
                 <b style={{ fontWeight: 500 }}>{c.name}</b>{' '}
                 {c.id === campaign?.id && <span className="badge badge-green">Showing</span>}{' '}
                 {!c.is_active && <span className="badge">Closed</span>}{' '}
                 {c.locked && <span className="badge badge-amber"><Lock size={11} /> Locked — only super admins see it</span>}
               </div>
+              <div className="round-actions">
               {c.id !== campaign?.id && <button className="btn btn-sm" onClick={() => setCampaignId(c.id)}>Show</button>}
               {admin && !c.locked && (
                 <button
@@ -134,6 +135,7 @@ Only super admins will see it, and nobody can change anything in it until you un
                   {c.locked ? <><Unlock size={13} /> Unlock</> : <><Lock size={13} /> Lock</>}
                 </button>
               )}
+              </div>
             </div>
           ))}
         </div>

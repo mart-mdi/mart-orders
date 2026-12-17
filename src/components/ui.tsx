@@ -50,11 +50,18 @@ export function swatchColour(colour: string): string {
   return key ? SWATCH[key] : 'var(--surface-3)'
 }
 
+/** The colour plus the style in brackets at the end of the name ("Black Winter Merch (Zip)" -> "Black · Zip"),
+ *  so a round's zip and non-zip of one colour don't look the same where space is short. */
+export function shortName(p: Pick<Product, 'name' | 'colour'>): string {
+  const style = /\(([^)]+)\)\s*$/.exec(p.name)?.[1]
+  return style ? `${p.colour} · ${style}` : p.colour
+}
+
 export function ProductLabel({ product, short = false }: { product: Product; short?: boolean }) {
   return (
     <span className="product-cell">
       <span className="swatch" style={{ background: swatchColour(product.colour) }} />
-      {short ? product.colour : product.name}
+      {short ? shortName(product) : product.name}
     </span>
   )
 }
