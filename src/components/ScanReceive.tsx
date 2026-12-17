@@ -7,6 +7,7 @@ import { decide, groupCandidates, isReadable, langsFor, rank, type Candidate, ty
 import { frameDiff, getReader, prepareFrame, readText, thumb } from '../lib/scan/ocr'
 import { useData } from '../lib/store'
 import type { ItemStatus, ItemView, Product } from '../lib/types'
+import { shortName } from './ui'
 
 /**
  * Scan mode for Receive: hold each shirt's back up to the camera; the app reads the name, finds
@@ -219,7 +220,7 @@ export default function ScanReceive({ product, waiting, onClose }: { product: Pr
     <div className="scan-overlay" role="dialog" aria-modal="true" aria-label={`Scan ${product.name}`}>
       <div className="scan-top">
         <div>
-          <b>Scan {product.colour}</b>
+          <b>Scan {shortName(product)}</b>
           <div className="hint">
             {plural(candidates.length, 'name')} left to find
             {unreadable > 0 && ` · ${unreadable} with no readable name (tick those on the list)`}
