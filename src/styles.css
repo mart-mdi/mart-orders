@@ -822,6 +822,10 @@ input[type='checkbox'] {
   gap: 8px;
   white-space: nowrap;
 }
+/* in the item drawer a long name wraps instead of running off a phone screen */
+.dl .product-cell {
+  white-space: normal;
+}
 
 kbd {
   font-family: var(--mono);

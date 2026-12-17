@@ -152,6 +152,8 @@ function ItemDrawerInner({ item, onClose }: { item: ItemView; onClose(): void })
         <dd>
           <ProductLabel product={item.product} />
         </dd>
+        <dt>Size</dt>
+        <dd>{item.size}</dd>
         <dt>Back print</dt>
         <dd>{item.print_name ?? <span className="subtle">No name</span>}</dd>
         <dt>Batch</dt>
