@@ -27,6 +27,9 @@ export function timeAgo(iso: string | null | undefined, now = Date.now()): strin
   return formatDate(iso)
 }
 
+/** The order ID the student sees on the order form: the first 8 hex digits, in capitals. */
+export const orderCode = (orderId: string) => orderId.replace(/-/g, '').slice(0, 8).toUpperCase()
+
 /** True if `needle` (as typed) is the start of this order-form order's ID, e.g. "2A9D988F" or "#2a9d 988f".
  *  Needs 6+ hex digits so short roll numbers or names don't match by accident. */
 export function isOrderId(orderId: string | null | undefined, needle: string): boolean {

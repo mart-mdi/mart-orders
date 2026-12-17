@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { friendlyError } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { describeEntry, type DescribeCtx } from '../lib/describe'
-import { formatDateTime } from '../lib/format'
+import { formatDateTime, orderCode } from '../lib/format'
 import { can } from '../lib/permissions'
 import { useData } from '../lib/store'
 import { STATUS_LABEL, type AuditEntry, type ItemStatus, type ItemView } from '../lib/types'
@@ -175,6 +175,12 @@ function ItemDrawerInner({ item, onClose }: { item: ItemView; onClose(): void })
         )}
         <dt>Ordered</dt>
         <dd>{formatDateTime(item.source_timestamp)} {item.source_slot ? <span className="subtle">· item {item.source_slot} on the form</span> : null}</dd>
+        {item.form_order_id && (
+          <>
+            <dt>Order ID</dt>
+            <dd className="mono">{orderCode(item.form_order_id)}</dd>
+          </>
+        )}
       </dl>
 
       {can(role, 'setStatus') && item.status !== 'handed_over' && (
