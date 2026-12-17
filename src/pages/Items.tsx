@@ -1,4 +1,4 @@
-import { Search, Shirt, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Search, Shirt, X } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ItemDrawer } from '../components/ItemDrawer'
@@ -15,6 +15,11 @@ import { STATUS_LABEL, STATUSES, type ItemStatus } from '../lib/types'
 import { PAGE_HINTS } from '../lib/hints'
 
 const PAGE = 100
+
+/** table order: newest change first (the default), oldest first, or by roll number */
+type Sort = 'updated' | 'updated-asc' | 'roll'
+const SORTS: readonly Sort[] = ['updated', 'updated-asc', 'roll']
+const changedAt = (i: { status_changed_at: string | null; created_at: string }) => Date.parse(i.status_changed_at ?? i.created_at) || 0
 
 export default function Items() {
   const { items, products, refreshItems } = useData()
@@ -34,6 +39,14 @@ export default function Items() {
     status: params.get('status') ?? '',
     batch: params.get('batch') ?? '',
     section: params.get('section') ?? '',
+  }
+  const sortParam = params.get('sort') as Sort | null
+  const sort: Sort = sortParam && SORTS.includes(sortParam) ? sortParam : 'updated'
+  const setSort = (v: Sort) => {
+    const p = new URLSearchParams(params)
+    if (v === 'updated') p.delete('sort')
+    else p.set('sort', v)
+    setParams(p, { replace: true })
   }
   const set = (k: keyof typeof f, v: string) => {
     const p = new URLSearchParams(params)
@@ -64,13 +77,13 @@ export default function Items() {
           (!f.batch || (i.batch ?? i.buyer.batch) === f.batch) &&
           (!f.section || i.buyer.section === f.section),
       )
-      .sort(
-        (a, b) =>
-          a.buyer.roll_no.localeCompare(b.buyer.roll_no) ||
-          a.product.sort_order - b.product.sort_order ||
-          compareSizes(a.size, b.size),
-      )
-  }, [items, f.q, f.product, f.size, f.status, f.batch, f.section])
+      .sort((a, b) => {
+        const byRoll = a.buyer.roll_no.localeCompare(b.buyer.roll_no) || a.product.sort_order - b.product.sort_order || compareSizes(a.size, b.size)
+        if (sort === 'roll') return byRoll
+        const d = changedAt(b) - changedAt(a)
+        return (sort === 'updated' ? d : -d) || byRoll
+      })
+  }, [items, sort, f.q, f.product, f.size, f.status, f.batch, f.section])
 
   const shown = filtered.slice(0, limit)
   const allSelected = filtered.length > 0 && filtered.every((i) => selected.has(i.id))
@@ -199,14 +212,27 @@ export default function Items() {
                     />
                   </th>
                 )}
-                <th>Roll no.</th>
+                <th aria-sort={sort === 'roll' ? 'ascending' : 'none'}>
+                  <button type="button" className="th-sort" onClick={() => setSort('roll')} title="Sort by roll number">
+                    Roll no.{sort === 'roll' && <ArrowUp size={12} aria-hidden />}
+                  </button>
+                </th>
                 <th>Name</th>
                 <th>Product</th>
                 <th>Size</th>
                 <th>Back print</th>
                 <th>Batch</th>
                 <th>Status</th>
-                <th className="right">Updated</th>
+                <th className="right" aria-sort={sort === 'updated' ? 'descending' : sort === 'updated-asc' ? 'ascending' : 'none'}>
+                  <button
+                    type="button"
+                    className="th-sort"
+                    onClick={() => setSort(sort === 'updated' ? 'updated-asc' : 'updated')}
+                    title={sort === 'updated' ? 'Newest first: click for oldest first' : 'Sort by last update, newest first'}
+                  >
+                    Updated{sort === 'updated' ? <ArrowDown size={12} aria-hidden /> : sort === 'updated-asc' ? <ArrowUp size={12} aria-hidden /> : null}
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody>
