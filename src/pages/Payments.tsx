@@ -4,7 +4,7 @@ import { useToast } from '../components/Toast'
 import { Empty, Loading, Modal, PageHead, Stat } from '../components/ui'
 import { friendlyError } from '../lib/api'
 import { useAuth } from '../lib/auth'
-import { formatDateTime, inr, plural } from '../lib/format'
+import { formatDateTime, inr, isOrderId, plural } from '../lib/format'
 import { PAGE_HINTS } from '../lib/hints'
 import { downloadXlsx } from '../lib/import/readFile'
 import { can, isSuperRole } from '../lib/permissions'
@@ -82,7 +82,9 @@ export default function Payments() {
     }
   }, [api, campaign, campaigns, toast])
 
-  const put = (p: Payment) => setPayments((prev) => (prev ? [...prev.filter((x) => x.id !== p.id), p] : [p]))
+  // an edited payment comes back without its order IDs: keep them for the search
+  const put = (p: Payment) =>
+    setPayments((prev) => (prev ? [...prev.filter((x) => x.id !== p.id), { ...p, form_orders: p.form_orders ?? prev.find((x) => x.id === p.id)?.form_orders }] : [p]))
 
   // ---- tallies -------------------------------------------------------------------------
   const calc = useMemo(() => {
@@ -156,7 +158,7 @@ export default function Payments() {
         if (check && check !== 'none' && !calc.issues(p).includes(check)) return false
         if (needle) {
           const hay = [b?.roll_no, b?.name, p.txn_id, p.paid_to, p.note].join(' ').toUpperCase()
-          if (!hay.includes(needle) && !txnKey(p.txn_id).includes(needle.replace(/\s+/g, ''))) return false
+          if (!hay.includes(needle) && !txnKey(p.txn_id).includes(needle.replace(/\s+/g, '')) && !p.form_orders?.some((o) => isOrderId(o.id, needle))) return false
         }
         return true
       })
@@ -322,7 +324,7 @@ export default function Payments() {
               <Search size={15} className="sm" />
               <input
                 className="input input-sm-icon"
-                placeholder="Name, roll no. or last digits of the transaction ID"
+                placeholder="Name, roll no., order ID or last digits of the transaction ID"
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value)

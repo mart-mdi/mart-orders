@@ -179,7 +179,7 @@ export function createSupabaseApi(): Api {
     },
 
     async loadPayments(campaignId) {
-      return fetchAll<Payment>('payments', undefined, 'id', { eq: [['campaign_id', campaignId]] })
+      return fetchAll<Payment>('payments', undefined, 'id', { select: '*, form_orders(id)', eq: [['campaign_id', campaignId]] })
     },
 
     async loadRoundBatches(campaignId) {

@@ -7,7 +7,7 @@ import { Empty, PageHead, ProductLabel, StatusBadge } from '../components/ui'
 import { friendlyError } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { downloadCsv, fileStamp } from '../lib/csv'
-import { timeAgo, plural } from '../lib/format'
+import { isOrderId, timeAgo, plural } from '../lib/format'
 import { compareSizes } from '../lib/import/normalize'
 import { can } from '../lib/permissions'
 import { useData } from '../lib/store'
@@ -56,7 +56,8 @@ export default function Items() {
           (!q ||
             i.buyer.roll_no.includes(qRoll) ||
             i.buyer.name.toLowerCase().includes(q) ||
-            (i.print_name ?? '').toLowerCase().includes(q)) &&
+            (i.print_name ?? '').toLowerCase().includes(q) ||
+            isOrderId(i.form_order_id, q)) &&
           (!f.product || i.product_id === f.product) &&
           (!f.size || i.size === f.size) &&
           (!f.status || i.status === f.status) &&
@@ -133,7 +134,7 @@ export default function Items() {
           <Search size={15} className="sm" />
           <input
             className="input input-sm-icon"
-            placeholder="Roll no., name or back print"
+            placeholder="Roll no., name, back print or order ID"
             value={f.q}
             onChange={(e) => set('q', e.target.value)}
             aria-label="Search items"
