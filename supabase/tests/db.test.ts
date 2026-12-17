@@ -1192,6 +1192,69 @@ describe('order form', () => {
     })
   })
 
+  describe('a special discount for one person (₹ off per item)', () => {
+    type F = { get_order_form: { round: { discount_pct: number; special_off_inr: number | null; discount_items: number | null }; products: { price_inr: number; list_price_inr: number }[] } }
+    const form = async (who: Who) => (await as<F>(who, `select public.get_order_form()`)).rows[0].get_order_form
+    const setSpecial = (who: Who, email: string, off: number | null, max = 2, note: string | null = null) =>
+      as(who, `select public.form_admin_set_special_discount($1, $2, $3, $4, $5)`, [campaignId, email, off, max, note])
+    const list = async () =>
+      (await as<{ l: unknown[] }>('formadmin', `select public.form_admin_special_discounts($1) l`, [campaignId])).rows[0].l
+
+    it('only form admins see and change it, and it is checked', async () => {
+      for (const w of ['student', 'admin'] as const) {
+        expect(await fails(setSpecial(w, 'student@mdi.ac.in', 100))).toMatch(/Only form admins/)
+        expect(await fails(as(w, `select public.form_admin_special_discounts($1)`, [campaignId]))).toMatch(/Only form admins/)
+      }
+      expect(await fails(as('student', `select * from public.form_special_discounts`))).toMatch(/permission denied/)
+      expect(await fails(as('student', `select public.form_special_used($1)`, [campaignId]))).toMatch(/permission denied/)
+      expect(await fails(setSpecial('formadmin', 'not an email', 100))).toMatch(/Not an email ID/)
+      expect(await fails(setSpecial('formadmin', 'student@mdi.ac.in', 0))).toMatch(/at least ₹1/)
+      expect(await fails(setSpecial('formadmin', 'student@mdi.ac.in', 100, 7))).toMatch(/between 1 and 6/)
+      await setSpecial('formadmin', ' Student@MDI.ac.in ', 100, 2, ' Sponsor ')
+      expect(await list()).toEqual([{ email: 'student@mdi.ac.in', off_inr: 100, max_items: 2, note: 'Sponsor' }])
+      const log = await db.query<{ n: number }>(`select count(*)::int n from public.audit_log where table_name = 'form_special_discounts'`)
+      expect(log.rows[0].n).toBe(1)
+    })
+    it('replaces the member price, on its own limit across orders, and the database charges it', async () => {
+      // also on the member list (20%): the special discount wins for this person
+      await as('formadmin', `select public.form_admin_set_discounts($1, 20, $2::text[], 2, '{}'::jsonb)`, [campaignId, ['student@mdi.ac.in']])
+      const s = await form('student')
+      expect(s.round).toMatchObject({ discount_pct: 0, special_off_inr: 100, discount_items: 2 })
+      expect(s.products.map((p) => [p.price_inr, p.list_price_inr])).toEqual([[599, 699], [599, 699]])
+      expect((await form('student2')).round).toMatchObject({ discount_pct: 0, special_off_inr: null, discount_items: null })
+
+      const shot = `${USERS.student.sub}/pay-special.jpg`
+      await as('student', `insert into storage.objects (bucket_id, name) values ('payment-screenshots', $1)`, [shot])
+      // 3 items: ₹100 off on 2, the third in full
+      const r = await submit('student', [item(), item(), item()], { txn_id: 'SPECTXN00001', screenshot_path: shot })
+      expect(r.rows[0].submit_order.total_inr).toBe(599 + 599 + 699)
+      const items = await db.query<{ price_inr: number | null; special_off_inr: number | null }>(
+        `select i.price_inr, i.special_off_inr from public.order_items i join public.form_orders o on o.id = i.form_order_id
+           join public.payments p on p.id = o.payment_id where p.txn_id = 'SPECTXN00001' order by i.source_slot`)
+      expect(items.rows).toEqual([{ price_inr: 599, special_off_inr: 100 }, { price_inr: 599, special_off_inr: 100 }, { price_inr: null, special_off_inr: null }])
+      // used up: the next order is in full
+      expect((await form('student')).round.discount_items).toBe(0)
+      await db.query(`update public.payments set status = 'received' where txn_id = 'SPECTXN00001'`)
+      expect((await submit('student', [item()], { txn_id: 'SPECTXN00002', screenshot_path: shot })).rows[0].submit_order.total_inr).toBe(699)
+
+      // removed: back to the member price, and the special items don't use up the member limit
+      await setSpecial('formadmin', 'student@mdi.ac.in', null)
+      expect(await list()).toEqual([])
+      const m = await form('student')
+      expect(m.round).toMatchObject({ discount_pct: 20, special_off_inr: null, discount_items: 2 })
+      expect(m.products[0].price_inr).toBe(560)
+
+      await as('formadmin', `select public.form_admin_set_discounts($1, 20, '{}'::text[], 2, '{}'::jsonb)`, [campaignId])
+      await db.exec(`
+        create temp table t_o as select o.id, o.payment_id from public.form_orders o join public.payments p on p.id = o.payment_id where p.txn_id like 'SPECTXN%';
+        delete from public.order_items where form_order_id in (select id from t_o);
+        delete from public.form_orders where id in (select id from t_o);
+        delete from public.payments where id in (select payment_id from t_o);
+        delete from storage.objects where name = '${shot}';
+        drop table t_o;`)
+    })
+  })
+
   describe('an optional delivery address at checkout', () => {
     const me = async () => (await as<{ get_order_form: { me: { address: string | null } | null } }>('student', `select public.get_order_form()`)).rows[0].get_order_form.me
     const addr = async () => (await db.query<{ a: string | null }>(`select address a from public.buyers where roll_no = 'PGP26-500'`)).rows[0].a
